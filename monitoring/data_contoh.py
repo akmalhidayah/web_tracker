@@ -56,19 +56,19 @@ LAPORAN_HARIAN = {
 # Koordinat pin hasil mapping.
 AREA = [
     {
-        "nama": "Muat · Limestone Crusher 2",
+        "nama": "Muat · Area Pengangkutan Clinker PT. Semen Tonasa",
         "jenis": "muat",
-        "posisi": (-4.7835447437522305, 119.62012886932237),
+        "posisi": (-4.7849554, 119.6192747),
     },
     {
-        "nama": "Bongkar · Biringkassi",
+        "nama": "Bongkar · Area Pembongkaran Clinker PT. Semen Tonasa",
         "jenis": "bongkar",
-        "posisi": (-4.818083399198741, 119.49784845111566),
+        "posisi": (-4.817798227401875, 119.48166950161819),
     },
 ]
 
 # Rute demo berdasarkan OSRM/FOSSGIS dan data jalan OpenStreetMap.
-# Segmen pendek yang menyambung jalan ke masing-masing pin adalah ilustrasi.
+# Segmen dari ujung jalan servis ke titik bongkar mengikuti garis dermaga pada peta.
 RUTE = (
     AREA[0]["posisi"],
     (-4.787019, 119.619387), (-4.787206, 119.618777), (-4.788369, 119.618620),
@@ -77,9 +77,47 @@ RUTE = (
     (-4.802312, 119.597268), (-4.800588, 119.587864), (-4.801320, 119.580551),
     (-4.806854, 119.573131), (-4.809870, 119.557159), (-4.812198, 119.553396),
     (-4.813123, 119.549421), (-4.814974, 119.545397), (-4.813215, 119.540819),
-    (-4.8146665, 119.5221265), (-4.816118, 119.503434), (-4.817203, 119.503368),
-    (-4.817425, 119.499013), (-4.817972, 119.498981),
-    AREA[-1]["posisi"],
+    (-4.8146665, 119.5221265), (-4.8161176, 119.5034342),
+    (-4.8162035, 119.5022881), (-4.8168396, 119.4938008),
+    (-4.816887, 119.493670), (-4.817560, 119.485430),
+    (-4.817530, 119.485300), AREA[1]["posisi"],
+)
+
+# Dua jalur alternatif keluar-masuk Area Muat yang bertemu dan menyatu di Jalan Utama.
+CABANG_RUTE = (
+    # Jalur Atas (lewat jalur utara dekat area bengkel/truk -> Jalan Utama -> menyatu di RUTE[7])
+    (
+        AREA[0]["posisi"],
+        (-4.784945, 119.618373),
+        (-4.784640, 119.617800),
+        (-4.783676, 119.616450),
+        (-4.783676, 119.615921),
+        (-4.783692, 119.615330),
+        (-4.783686, 119.614557),
+        (-4.784736, 119.614080),
+        (-4.785914, 119.613563),
+        (-4.787156, 119.612985),
+        (-4.788377, 119.612448),
+        (-4.789234, 119.612056),
+        (-4.789808, 119.611832),
+    ),
+    # Jalur Tengah (lewat jalan tengah pabrik -> simpang tengah Jalan Utama)
+    (
+        (-4.784945, 119.618373),
+        (-4.785405, 119.616350),
+        (-4.785405, 119.616028),
+        (-4.785539, 119.615835),
+        (-4.785807, 119.615599),
+        (-4.786128, 119.615303),
+        (-4.786450, 119.615030),
+        (-4.786664, 119.614917),
+        (-4.786878, 119.614955),
+        (-4.787139, 119.615062),
+        (-4.787237, 119.614579),
+        (-4.787215, 119.614042),
+        (-4.787274, 119.613505),
+        (-4.787156, 119.612985),
+    ),
 )
 
 # Nomor lambung, ekspeditur, tahap, posisi, umur dalam menit, ritase, baterai.
@@ -89,7 +127,7 @@ TRUK = (
     ("DT-51", "koperasi", "kosong", RUTE[9], 3, 3, 77),
     ("DT-52", "koperasi", "bermuatan", RUTE[11], 2, 2, 86),
     ("DT-03", "topabiring", "kosong", RUTE[13], 1, 2, 74),
-    ("DT-07", "topabiring", "bongkar", RUTE[-1], 2, 3, 92),
+    ("DT-07", "topabiring", "bongkar", AREA[1]["posisi"], 2, 3, 92),
     ("DT-61", "prima", "bermuatan", RUTE[14], 2, 2, 58),
     ("DT-63", "prima", "kosong", RUTE[18], 4, 2, 71),
     ("DT-91", "tambahan", "kosong", RUTE[19], 15, 1, 49),
@@ -163,6 +201,7 @@ def data_peta(daftar_ekspeditur, daftar_truk):
             for kode, nama, singkat, warna in daftar_ekspeditur
         ],
         "rute": RUTE,
+        "cabangRute": CABANG_RUTE,
         "area": AREA,
         "truk": [
             {

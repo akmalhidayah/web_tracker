@@ -4,8 +4,11 @@ import { build } from "esbuild";
 const output = "../monitoring/static/monitoring/app";
 
 await build({
-  entryPoints: ["src/monitoring.jsx"],
-  outfile: `${output}/monitoring.js`,
+  entryPoints: {
+    monitoring: "src/monitoring.jsx",
+    "detail-sesi-armada": "src/detail_sesi_armada.js",
+  },
+  outdir: output,
   bundle: true,
   minify: true,
   jsx: "automatic",

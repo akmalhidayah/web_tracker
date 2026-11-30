@@ -3,6 +3,7 @@ from django.db import transaction
 
 from monitoring.data_contoh import EKSPEDITUR, TRUK
 from monitoring.models import Ekspeditur, Truk
+from monitoring.telemetri import pastikan_area_bawaan
 
 
 class Command(BaseCommand):
@@ -41,6 +42,7 @@ class Command(BaseCommand):
             )
             baru_truk += dibuat
 
+        baru_area = pastikan_area_bawaan()
         self.stdout.write(self.style.SUCCESS(
-            f"Data contoh siap. Ditambahkan: {baru_vendor} ekspeditur dan {baru_truk} truk."
+            f"Data contoh siap. Ditambahkan: {baru_vendor} ekspeditur, {baru_truk} truk, dan {baru_area} area."
         ))

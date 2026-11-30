@@ -1,0 +1,13 @@
+<div class="driver-photo-field">
+  <label class="driver-photo-picker" for="{{ widget.attrs.id }}" title="Pilih foto profil" aria-hidden="true">
+    <span class="driver-photo-preview">
+      {% if foto_base64 %}
+        <img src="data:image/jpeg;base64,{{ foto_base64 }}" alt="" width="64" height="64">
+      {% else %}
+        {% include 'monitoring/partials/ikon.html' with ikon='orang' only %}
+      {% endif %}
+    </span>
+    <span class="driver-photo-edit">{% include 'monitoring/partials/ikon.html' with ikon='ubah' only %}</span>
+  </label>
+  {% include 'django/forms/widgets/input.html' %}
+</div>

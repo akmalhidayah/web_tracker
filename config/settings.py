@@ -25,6 +25,11 @@ if DEBUG:
 SOPIR_DEV_ORIGINS = (
     {"http://127.0.0.1:8732", "http://localhost:8732"} if DEBUG else set()
 )
+SOPIR_REKAM_BERGERAK_DETIK = int(os.environ.get("TRACKER_RECORD_MOVING_SECONDS", "5"))
+SOPIR_REKAM_DIAM_DETIK = int(os.environ.get("TRACKER_RECORD_IDLE_SECONDS", "120"))
+SOPIR_UPLOAD_DETIK = int(os.environ.get("TRACKER_UPLOAD_SECONDS", "5"))
+SOPIR_IZINKAN_SIMULASI = os.environ.get("TRACKER_ALLOW_SIMULATION", "0") == "1"
+BATAS_SESI_JAM = 16
 
 INSTALLED_APPS = [
     "django.contrib.admin",
@@ -83,6 +88,13 @@ AUTH_PASSWORD_VALIDATORS = [
         "NumericPasswordValidator",
     )
 ]
+GOOGLE_CLIENT_ID = os.environ.get("GOOGLE_CLIENT_ID", "").strip()
+GOOGLE_CLIENT_SECRET = os.environ.get("GOOGLE_CLIENT_SECRET", "").strip()
+GOOGLE_REDIRECT_URI = os.environ.get(
+    "GOOGLE_REDIRECT_URI",
+    "http://127.0.0.1:8000/auth/google/callback/" if DEBUG else "",
+).strip()
+
 LOGIN_URL = "monitoring:masuk"
 LOGIN_REDIRECT_URL = "monitoring:monitoring"
 LOGOUT_REDIRECT_URL = "monitoring:masuk"

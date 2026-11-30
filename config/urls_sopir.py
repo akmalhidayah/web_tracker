@@ -1,20 +1,37 @@
 from django.urls import path
 
 from monitoring.api_sopir import (
+    HubungkanGoogleSopir,
     KeluarSopir,
+    KonfigurasiGoogleSopir,
+    MasukGoogleSopir,
     MasukSopir,
+    MulaiShiftSopir,
     PilihTrukSopir,
+    ProfilAkunSopir,
     PulihkanSesiSopir,
+    SelesaiShiftSopir,
     SetujuSopir,
+    TerimaTitikGps,
     TrukSopir,
+    UbahPinSopir,
 )
 
 
 urlpatterns = [
     path("api/v1/driver/login/", MasukSopir.as_view(), name="api_masuk_sopir"),
+    path("api/v1/driver/google/config/", KonfigurasiGoogleSopir.as_view(), name="api_konfigurasi_google_sopir"),
+    path("api/v1/driver/google/login/", MasukGoogleSopir.as_view(), name="api_masuk_google_sopir"),
+    path("api/v1/driver/google/link/", HubungkanGoogleSopir.as_view(), name="api_hubungkan_google_sopir"),
     path("api/v1/driver/session/", PulihkanSesiSopir.as_view(), name="api_sesi_sopir"),
+    path("api/v1/driver/profile/", ProfilAkunSopir.as_view(), name="api_profil_sopir"),
+    path("api/v1/driver/change-pin/", UbahPinSopir.as_view(), name="api_ubah_pin_sopir"),
     path("api/v1/driver/consent/", SetujuSopir.as_view(), name="api_setuju_sopir"),
     path("api/v1/driver/logout/", KeluarSopir.as_view(), name="api_keluar_sopir"),
     path("api/v1/driver/trucks/", TrukSopir.as_view(), name="api_truk_sopir"),
     path("api/v1/driver/selected-truck/", PilihTrukSopir.as_view(), name="api_pilih_truk_sopir"),
+    path("api/v1/driver/shifts/start/", MulaiShiftSopir.as_view(), name="api_mulai_shift_sopir"),
+    path("api/v1/driver/shifts/stop/", SelesaiShiftSopir.as_view(), name="api_selesai_shift_sopir"),
+    path("api/v1/tracks/", TerimaTitikGps.as_view(), name="api_kirim_titik_sopir"),
+    path("api/v1/tracks", TerimaTitikGps.as_view(), name="api_kirim_titik_sopir_tanpa_garis"),
 ]

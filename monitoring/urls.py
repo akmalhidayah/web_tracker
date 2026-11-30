@@ -1,25 +1,37 @@
-from django.contrib.auth.views import LoginView, LogoutView
+from django.contrib.auth.views import LogoutView
 from django.urls import path
 
-from .forms import MasukForm
-from .views import GantiSandi, buat_laporan, form_master_vendor, laporan, laporan_armada, master_vendor, monitoring, profil
+from .views_google import MasukTracker, callback_google, mulai_google
+from .views import (
+    GantiSandi,
+    buat_laporan,
+    detail_sesi_armada,
+    form_master_vendor,
+    laporan,
+    laporan_armada,
+    master_vendor,
+    monitoring,
+    monitoring_armada,
+    monitoring_armada_stream,
+    pemberitahuan,
+    profil,
+)
 
 
 app_name = "monitoring"
 urlpatterns = [
-    path(
-        "masuk/",
-        LoginView.as_view(
-            template_name="monitoring/masuk.html",
-            authentication_form=MasukForm,
-            redirect_authenticated_user=True,
-        ),
-        name="masuk",
-    ),
+    path("masuk/", MasukTracker.as_view(), name="masuk"),
+    path("auth/google/masuk/", mulai_google, name="masuk_google"),
+    path("auth/google/hubungkan/", mulai_google, {"hubungkan": True}, name="hubungkan_google"),
+    path("auth/google/callback/", callback_google, name="callback_google"),
     path("keluar/", LogoutView.as_view(), name="keluar"),
     path("", monitoring, name="monitoring"),
+    path("monitoring/armada/", monitoring_armada, name="monitoring_armada"),
+    path("monitoring/armada/stream/", monitoring_armada_stream, name="monitoring_armada_stream"),
+    path("pemberitahuan/", pemberitahuan, name="pemberitahuan"),
     path("laporan/", laporan, name="laporan"),
     path("laporan/armada/", laporan_armada, name="laporan_armada"),
+    path("laporan/armada/sesi/<str:kode>/", detail_sesi_armada, name="detail_sesi_armada"),
     path("laporan/buat/", buat_laporan, name="buat_laporan"),
     path("data-master/pengemudi/", master_vendor, {"jenis": "pengemudi"}, name="master_pengemudi"),
     path("data-master/pengemudi/tambah/", form_master_vendor, {"jenis": "pengemudi"}, name="master_pengemudi_tambah"),

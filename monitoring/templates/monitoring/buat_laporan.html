@@ -1,4 +1,5 @@
 {% extends 'monitoring/base.html' %}
+{% load tz %}
 
 {% block judul %}Buat Laporan | Tracker Tonasa{% endblock %}
 {% block pengantar %}
@@ -7,12 +8,39 @@
       <span class="report-heading-icon">{% include 'monitoring/partials/ikon.html' with ikon='tambah' only %}</span>
       <div><h1>Buat Laporan</h1><p class="report-operator">{{ ekspeditur.nama }}</p></div>
     </div>
+    {% if tersimpan %}
+      <p class="report-heading-meta">
+        Tersimpan · <time datetime="{{ tersimpan.diperbarui_pada|timezone:'Asia/Makassar'|date:'c' }}">{{ tersimpan.diperbarui_pada|timezone:'Asia/Makassar'|date:'j M Y, H:i' }} WITA</time>
+      </p>
+    {% endif %}
   </header>
 {% endblock %}
 
 {% block konten %}
   <section class="panel report-entry" aria-labelledby="judul-laporan-harian">
-    <div class="panel-heading"><h2 id="judul-laporan-harian">Laporan harian</h2></div>
+    <div class="panel-heading">
+      <h2 id="judul-laporan-harian">Laporan harian</h2>
+      <form class="report-history-filter" method="get" action="{% url 'monitoring:buat_laporan' %}">
+        <label for="pilih-tanggal-buat">Pilih tanggal</label>
+        <input type="date" id="pilih-tanggal-buat" name="tanggal"
+          value="{{ dipilih|date:'Y-m-d' }}" max="{{ hari_ini|date:'Y-m-d' }}" required>
+        <button type="submit" class="button">Muat</button>
+      </form>
+    </div>
+
+    <div class="report-system-strip" aria-label="Pembanding otomatis sesi GPS">
+      <div class="report-system-title">
+        <strong>Rekap otomatis sistem (GPS) · {{ dipilih|date:'j F Y' }} WITA</strong>
+        <small>Dihitung dari sesi shift aplikasi sopir sebagai pembanding; tidak ditimpa oleh input manual di bawah.</small>
+      </div>
+      <dl class="report-system-metrics">
+        <div><dt>Armada aktif</dt><dd>{{ sistem.armada_aktif }} <small>unit</small></dd></div>
+        <div><dt>Unit operasi GPS</dt><dd>{{ sistem.operasi }} <small>unit</small></dd></div>
+        <div><dt>Ritase sistem</dt><dd>{{ sistem.ritase }} <small>ret</small></dd></div>
+        <div><dt>Estimasi muatan</dt><dd>{{ sistem.volume_estimasi }} <small>ton</small></dd></div>
+      </dl>
+    </div>
+
     <form class="profile-form report-entry-form" method="post">
       {% csrf_token %}
       {{ form.non_field_errors }}
@@ -39,8 +67,8 @@
         </table>
       </div>
       <div class="report-entry-actions">
-        <p>Pratinjau tersedia selama sesi login ini.</p>
-        <button class="button primary" type="submit">Simpan pratinjau</button>
+        <p>Laporan disimpan permanen menurut tanggal WITA dan terbaca pada Lihat Laporan Vendor maupun Admin.</p>
+        <button class="button primary" type="submit">Simpan laporan</button>
       </div>
     </form>
   </section>

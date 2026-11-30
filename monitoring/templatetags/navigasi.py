@@ -3,10 +3,19 @@ from django.contrib import admin
 from django.urls import reverse
 
 from ..akun import ekspeditur_akun
+from ..pemberitahuan import ambil_pemberitahuan
 
 
 register = template.Library()
 register.simple_tag(ekspeditur_akun)
+
+
+@register.simple_tag(takes_context=True)
+def daftar_pemberitahuan(context):
+    request = context.get("request")
+    if request is None:
+        return []
+    return ambil_pemberitahuan(request.user)
 
 
 @register.simple_tag(takes_context=True)

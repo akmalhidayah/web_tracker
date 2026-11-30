@@ -36,6 +36,13 @@ class AksesVendor(models.Model):
     ekspeditur = models.ForeignKey(Ekspeditur, on_delete=models.PROTECT)
 
 
+class AkunGoogleWeb(models.Model):
+    pengguna = models.OneToOneField(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="akun_google"
+    )
+    sub = models.CharField(max_length=255, unique=True)
+
+
 class Truk(models.Model):
     nomor = models.CharField("Nomor lambung", max_length=32, unique=True)
     ekspeditur = models.ForeignKey(Ekspeditur, on_delete=models.PROTECT)
@@ -66,6 +73,8 @@ class Pengemudi(models.Model):
     nama = models.CharField(max_length=120)
     ekspeditur = models.ForeignKey(Ekspeditur, on_delete=models.PROTECT)
     nomor_hp = models.CharField("Nomor HP", max_length=24, blank=True)
+    email = models.EmailField(blank=True)
+    foto_profil = models.BinaryField(blank=True, default=bytes, editable=False)
     aktif = models.BooleanField(default=True)
 
     class Meta:
@@ -79,8 +88,9 @@ class Pengemudi(models.Model):
 
 class AkunSopir(models.Model):
     pengemudi = models.OneToOneField(Pengemudi, on_delete=models.CASCADE, related_name="akun_sopir")
-    nomor_hp = models.CharField(max_length=16, unique=True)
+    nomor_hp = models.CharField(max_length=16, unique=True, null=True, blank=True)
     pin_hash = models.CharField(max_length=128)
+    sub_google = models.CharField(max_length=255, unique=True, null=True, editable=False)
     percobaan_gagal = models.PositiveSmallIntegerField(default=0)
     terkunci_sampai = models.DateTimeField(null=True, blank=True)
     truk_terpilih = models.ForeignKey(Truk, on_delete=models.SET_NULL, null=True, blank=True)
@@ -121,3 +131,207 @@ class PenugasanTruk(models.Model):
                 name="penugasan_truk_aktif_unik",
             ),
         ]
+
+
+class TahapPerjalanan(models.TextChoices):
+    KOSONG = "kosong", "Kosong"
+    MUAT = "muat", "Muat"
+    BERMUATAN = "bermuatan", "Bermuatan"
+    BONGKAR = "bongkar", "Bongkar"
+
+
+class AreaOperasi(models.Model):
+    class Jenis(models.TextChoices):
+        MUAT = "muat", "Muat"
+        BONGKAR = "bongkar", "Bongkar"
+        POOL = "pool", "Pool"
+
+    kode = models.SlugField(max_length=32, unique=True)
+    nama = models.CharField(max_length=120)
+    jenis = models.CharField(max_length=16, choices=Jenis.choices)
+    lat_pin = models.FloatField("Lintang pin")
+    lon_pin = models.FloatField("Bujur pin")
+    poligon = models.JSONField("Poligon geofence", default=list)
+    durasi_minimum_detik = models.PositiveIntegerField("Durasi diam minimum (detik)", default=4)
+    versi = models.PositiveIntegerField(default=1)
+    aktif = models.BooleanField(default=True)
+
+    class Meta:
+        verbose_name = "area operasi"
+        verbose_name_plural = "area operasi"
+        ordering = ["jenis", "nama"]
+
+    def __str__(self):
+        return f"{self.get_jenis_display()} · {self.nama}"
+
+
+class SesiShift(models.Model):
+    class CaraSelesai(models.TextChoices):
+        MANUAL = "manual", "Manual"
+        OTOMATIS = "otomatis", "Otomatis 16 jam"
+        ADMIN = "admin", "Admin"
+
+    kode = models.CharField(max_length=40, unique=True)
+    pengemudi = models.ForeignKey(Pengemudi, on_delete=models.PROTECT, related_name="sesi_shift")
+    truk = models.ForeignKey(Truk, on_delete=models.PROTECT, related_name="sesi_shift")
+    ekspeditur = models.ForeignKey(Ekspeditur, on_delete=models.PROTECT, related_name="sesi_shift")
+    instalasi = models.UUIDField()
+    mulai = models.DateTimeField()
+    selesai = models.DateTimeField(null=True, blank=True)
+    cara_selesai = models.CharField(max_length=16, choices=CaraSelesai.choices, blank=True)
+    tahap = models.CharField(
+        max_length=16, choices=TahapPerjalanan.choices, default=TahapPerjalanan.KOSONG
+    )
+    ritase = models.PositiveIntegerField(default=0)
+    perlu_dicek = models.BooleanField(default=False)
+    ack_seq = models.IntegerField(default=-1)
+    simulasi = models.BooleanField(default=False)
+    waktu_titik_terakhir = models.DateTimeField(null=True, blank=True)
+    state_mesin = models.JSONField(default=dict, blank=True)
+    dibuat_pada = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "sesi shift"
+        verbose_name_plural = "sesi shift"
+        ordering = ["-mulai", "-pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=("truk",), condition=models.Q(selesai__isnull=True),
+                name="sesi_shift_truk_aktif_unik",
+            ),
+            models.UniqueConstraint(
+                fields=("pengemudi",), condition=models.Q(selesai__isnull=True),
+                name="sesi_shift_pengemudi_aktif_unik",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.kode} ({self.truk.nomor})"
+
+
+class TitikGps(models.Model):
+    sesi = models.ForeignKey(SesiShift, on_delete=models.CASCADE, related_name="titik_gps")
+    seq = models.PositiveIntegerField()
+    waktu_gps = models.DateTimeField()
+    waktu_terima = models.DateTimeField(auto_now_add=True)
+    lat = models.FloatField()
+    lon = models.FloatField()
+    akurasi = models.FloatField()
+    kecepatan = models.FloatField(default=0)
+    arah = models.FloatField(default=0)
+    baterai = models.PositiveSmallIntegerField(null=True, blank=True)
+    sedang_dicas = models.BooleanField(null=True, blank=True)
+    kualitas_buruk = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["waktu_gps", "seq"]
+        constraints = [
+            models.UniqueConstraint(fields=("sesi", "seq"), name="titik_gps_sesi_seq_unik"),
+        ]
+        indexes = [
+            models.Index(fields=("sesi", "waktu_gps", "seq"), name="idx_titik_sesi_waktu"),
+        ]
+
+
+class KejadianPerangkat(models.Model):
+    class Jenis(models.TextChoices):
+        GPS_MATI = "gps_off", "GPS mati"
+        GPS_HIDUP = "gps_on", "GPS aktif"
+        IZIN_DICABUT = "permission_revoked", "Izin lokasi dicabut"
+        BATERAI_RENDAH = "low_battery", "Baterai rendah"
+        BOOT = "boot", "Perangkat menyala ulang"
+
+    sesi = models.ForeignKey(SesiShift, on_delete=models.CASCADE, related_name="kejadian")
+    waktu = models.DateTimeField()
+    jenis = models.CharField(max_length=32, choices=Jenis.choices)
+    dibuat_pada = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["waktu", "pk"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=("sesi", "jenis", "waktu"), name="kejadian_perangkat_unik"
+            ),
+        ]
+
+
+class RitasePerjalanan(models.Model):
+    sesi = models.ForeignKey(SesiShift, on_delete=models.CASCADE, related_name="daftar_ritase")
+    truk = models.ForeignKey(Truk, on_delete=models.PROTECT, related_name="daftar_ritase")
+    urutan = models.PositiveIntegerField()
+    masuk_muat = models.DateTimeField()
+    keluar_muat = models.DateTimeField()
+    masuk_bongkar = models.DateTimeField()
+    keluar_bongkar = models.DateTimeField()
+    ton_estimasi = models.DecimalField(max_digits=6, decimal_places=2, null=True, blank=True)
+    data_tidak_lengkap = models.BooleanField(default=False)
+
+    class Meta:
+        ordering = ["urutan"]
+        constraints = [
+            models.UniqueConstraint(fields=("sesi", "urutan"), name="ritase_per_sesi_unik"),
+        ]
+
+
+class StatusTerakhirTruk(models.Model):
+    truk = models.OneToOneField(Truk, on_delete=models.CASCADE, related_name="status_terakhir")
+    sesi = models.ForeignKey(
+        SesiShift, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    pengemudi = models.ForeignKey(
+        Pengemudi, on_delete=models.SET_NULL, null=True, blank=True, related_name="+"
+    )
+    lat = models.FloatField(null=True, blank=True)
+    lon = models.FloatField(null=True, blank=True)
+    arah = models.FloatField(default=0)
+    kecepatan = models.FloatField(default=0)
+    akurasi = models.FloatField(null=True, blank=True)
+    waktu_gps = models.DateTimeField(null=True, blank=True)
+    waktu_terima = models.DateTimeField(auto_now=True)
+    tahap = models.CharField(
+        max_length=16, choices=TahapPerjalanan.choices, default=TahapPerjalanan.KOSONG
+    )
+    ritase_sesi = models.PositiveIntegerField(default=0)
+    baterai = models.PositiveSmallIntegerField(null=True, blank=True)
+    sedang_dicas = models.BooleanField(null=True, blank=True)
+
+
+class LaporanHarianEkspeditur(models.Model):
+    ekspeditur = models.ForeignKey(
+        Ekspeditur, on_delete=models.PROTECT, related_name="laporan_harian"
+    )
+    tanggal = models.DateField("Tanggal laporan (WITA)")
+    ready = models.PositiveIntegerField("Armada ready (unit)")
+    operasi = models.PositiveIntegerField("Realisasi armada operasi (unit)")
+    ritase = models.PositiveIntegerField("Realisasi ritase manual (ret)")
+    volume = models.PositiveIntegerField("Realisasi pengiriman (ton)")
+    target_volume = models.PositiveIntegerField("Target pengiriman (ton)")
+    target_operasi = models.PositiveIntegerField("Target armada operasi (unit)")
+    target_ritase = models.PositiveIntegerField("Target ritase (ret)")
+    diinput_oleh = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    dibuat_pada = models.DateTimeField(auto_now_add=True)
+    diperbarui_pada = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "laporan harian ekspeditur"
+        verbose_name_plural = "laporan harian ekspeditur"
+        ordering = ["-tanggal", "ekspeditur__nama"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=("ekspeditur", "tanggal"),
+                name="laporan_harian_ekspeditur_tanggal_unik",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(operasi__lte=models.F("ready")),
+                name="laporan_harian_operasi_maks_ready",
+            ),
+        ]
+
+    def __str__(self):
+        return f"{self.ekspeditur.nama_singkat} · {self.tanggal.isoformat()}"

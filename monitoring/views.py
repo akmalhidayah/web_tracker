@@ -1,3 +1,6 @@
+import json
+import time
+
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import PasswordChangeView
@@ -6,6 +9,7 @@ from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import Prefetch, Q
+from django.http import JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
@@ -15,11 +19,27 @@ from django.views.decorators.http import require_http_methods
 
 from .akun import ekspeditur_akun
 from .akun_sopir import simpan_akun_dan_penugasan_sopir
-from .data_contoh import EKSPEDITUR, LAPORAN, WAKTU_CONTOH, data_peta, sesi_armada_contoh
+from .google_auth import google_web_tersedia
+
 from .forms import BuatLaporanForm, PengemudiVendorForm, ProfilForm, TrukVendorForm
 from .grafik_laporan import grafik_armada
-from .models import Ekspeditur, PenugasanTruk, Pengemudi, Truk
-from .riwayat_laporan import riwayat_armada, tanggal_laporan
+from .models import Ekspeditur, LaporanHarianEkspeditur, PenugasanTruk, Pengemudi, SesiShift, Truk
+from .pemberitahuan import ambil_pemberitahuan
+from .riwayat_laporan import (
+    rekap_sistem_harian,
+    ringkasan_grafik_laporan,
+    riwayat_armada,
+    tanggal_laporan,
+)
+from .telemetri import (
+    ambil_versi_stream_armada,
+    data_monitoring_armada,
+    jejak_gps_sesi,
+    ringkasan_sesi_shift,
+    sesi_shift_harian,
+    sidik_jari_monitoring_armada,
+    tunggu_perubahan_armada,
+)
 
 
 def _cakupan_dashboard(pengguna):
@@ -27,10 +47,6 @@ def _cakupan_dashboard(pengguna):
     if ekspeditur is None and not pengguna.is_superuser:
         raise PermissionDenied("Akun ini memerlukan Ekspeditur aktif.")
     return ekspeditur
-
-
-def _kunci_laporan(request, ekspeditur):
-    return f"laporan_demo:{request.user.pk}:{ekspeditur.pk}"
 
 
 @never_cache
@@ -49,7 +65,8 @@ def master_vendor(request, jenis):
             berakhir__isnull=True, truk__ekspeditur=ekspeditur, truk__aktif=True,
         ).select_related("truk").order_by("truk__nomor")
         data = Pengemudi.objects.filter(
-            Q(nama__icontains=cari) | Q(nomor_hp__icontains=cari), ekspeditur=ekspeditur,
+            Q(nama__icontains=cari) | Q(nomor_hp__icontains=cari) | Q(email__icontains=cari),
+            ekspeditur=ekspeditur,
         ).order_by("nama", "pk").prefetch_related(
             Prefetch("penugasan_truk", queryset=penugasan, to_attr="penugasan_aktif")
         )
@@ -92,7 +109,12 @@ def form_master_vendor(request, jenis, pk=None):
             if kirim:
                 daftar = daftar.select_for_update()
             objek = get_object_or_404(daftar, pk=pk) if pk is not None else model(ekspeditur=ekspeditur)
-            form = kelas_form(request.POST if kirim else None, instance=objek)
+            email_lama = objek.email if (daftar_pengemudi and pk is not None) else None
+            form = kelas_form(
+                request.POST if kirim else None,
+                request.FILES if kirim else None,
+                instance=objek,
+            )
             if kirim and form.is_valid():
                 objek = form.save()
                 if daftar_pengemudi:
@@ -101,6 +123,7 @@ def form_master_vendor(request, jenis, pk=None):
                         pin_baru=form.cleaned_data["pin_baru"],
                         truk_ids={truk.pk for truk in form.cleaned_data["truk_ditugaskan"]},
                         ekspeditur_sebelumnya=ekspeditur.pk,
+                        email_sebelumnya=email_lama,
                     )
     except IntegrityError:
         if form is None:
@@ -137,7 +160,9 @@ def profil(request):
             akun.save(update_fields=form.changed_data)
         messages.success(request, "Profil berhasil disimpan.")
         return redirect("monitoring:profil")
-    return render(request, "monitoring/profil.html", {"form": form})
+    return render(request, "monitoring/profil.html", {
+        "form": form, "google_tersedia": google_web_tersedia(),
+    })
 
 
 class GantiSandi(SuccessMessageMixin, PasswordChangeView):
@@ -146,26 +171,86 @@ class GantiSandi(SuccessMessageMixin, PasswordChangeView):
     success_message = "Kata sandi berhasil diperbarui."
 
 
+def _payload_monitoring(ekspeditur):
+    peta = data_monitoring_armada(ekspeditur)
+    peta["urlArmada"] = reverse("monitoring:monitoring_armada")
+    peta["urlStreamArmada"] = reverse("monitoring:monitoring_armada_stream")
+    peta["intervalPollingDetik"] = 15
+    return peta
+
+
 @never_cache
 @login_required
 def monitoring(request):
     ekspeditur = _cakupan_dashboard(request.user)
-    vendor = Ekspeditur.objects.filter(aktif=True).order_by("pk")
-    unit = Truk.objects.filter(aktif=True, ekspeditur__aktif=True).order_by("ekspeditur_id", "nomor")
-    if ekspeditur is not None:
-        vendor = vendor.filter(pk=ekspeditur.pk)
-        unit = unit.filter(ekspeditur=ekspeditur)
-    peta = data_peta(
-        vendor.values_list("kode", "nama", "nama_singkat", "warna"),
-        unit.values_list("nomor", "ekspeditur__kode"),
-    )
-    peta["cakupanVendor"] = ekspeditur is not None
-    peta["hariIni"] = timezone.localdate().isoformat()
+    peta = _payload_monitoring(ekspeditur)
     return render(
         request,
         "monitoring/monitoring.html",
         {"menu": "monitoring", "ekspeditur": ekspeditur, "peta": peta},
     )
+
+
+@never_cache
+@login_required
+@require_http_methods(["GET", "HEAD"])
+def monitoring_armada(request):
+    ekspeditur = _cakupan_dashboard(request.user)
+    return JsonResponse(_payload_monitoring(ekspeditur))
+
+
+@never_cache
+@login_required
+@require_http_methods(["GET"])
+def monitoring_armada_stream(request):
+    ekspeditur = _cakupan_dashboard(request.user)
+    sekali = request.GET.get("sekali") == "1"
+
+    def aliran():
+        yield "retry: 1000\n\n"
+        muatan_awal = json.dumps(data_monitoring_armada(ekspeditur, sertakan_geometri=False))
+        yield f"event: armada\ndata: {muatan_awal}\n\n"
+        if sekali:
+            return
+
+        sidik_terakhir = sidik_jari_monitoring_armada(ekspeditur)
+        versi_terakhir = ambil_versi_stream_armada()
+        batas_waktu = time.monotonic() + 25.0
+        detak_terakhir = time.monotonic()
+
+        while True:
+            sisa = batas_waktu - time.monotonic()
+            if sisa <= 0:
+                break
+            versi_terakhir = tunggu_perubahan_armada(
+                versi_terakhir, timeout_detik=min(2.0, sisa)
+            )
+            sidik_kini = sidik_jari_monitoring_armada(ekspeditur)
+            if sidik_kini != sidik_terakhir:
+                sidik_terakhir = sidik_kini
+                muatan = json.dumps(
+                    data_monitoring_armada(ekspeditur, sertakan_geometri=False)
+                )
+                yield f"event: armada\ndata: {muatan}\n\n"
+                detak_terakhir = time.monotonic()
+            elif time.monotonic() - detak_terakhir >= 12.0:
+                yield ": keepalive\n\n"
+                detak_terakhir = time.monotonic()
+
+    respons = StreamingHttpResponse(
+        aliran(), content_type="text/event-stream; charset=utf-8"
+    )
+    respons["Cache-Control"] = "no-cache, no-store, must-revalidate"
+    respons["X-Accel-Buffering"] = "no"
+    return respons
+
+
+@never_cache
+@login_required
+@require_http_methods(["GET", "HEAD"])
+def pemberitahuan(request):
+    _cakupan_dashboard(request.user)
+    return JsonResponse({"item": ambil_pemberitahuan(request.user)})
 
 
 def _persentase(nilai, dasar):
@@ -176,33 +261,17 @@ def _persentase(nilai, dasar):
 @login_required
 def laporan(request):
     ekspeditur = _cakupan_dashboard(request.user)
-    demo = request.session.get(_kunci_laporan(request, ekspeditur)) if ekspeditur is not None else None
-    riwayat = riwayat_armada(request.GET.get("tanggal", ""), ekspeditur, demo)
-    if ekspeditur is None:
-        sumber = [(EKSPEDITUR[kode], angka[:4]) for kode, angka in LAPORAN.items()]
-    else:
-        pratinjau = riwayat["pratinjau"]
-        angka = (
-            tuple(pratinjau[kolom] for kolom in ("ready", "operasi", "ritase", "volume"))
-            if pratinjau is not None else LAPORAN.get(ekspeditur.kode, ())[:4]
-        )
-        sumber = [((ekspeditur.nama, ekspeditur.nama_singkat), angka)] if angka else []
+    riwayat = riwayat_armada(request.GET.get("tanggal", ""), ekspeditur)
+    baris = ringkasan_grafik_laporan(riwayat, ekspeditur)
+    ada_ritase_sistem = any(item["ritase_sistem"] is not None for item in baris)
 
-    baris = [
-        {
-            "nama": nama,
-            "singkat": singkat,
-            "ready": ready, "operasi": operasi, "ritase": ritase,
-            "volume": volume,
-            "utilisasi": _persentase(operasi, ready),
-            "rata_ritase": ritase / operasi if operasi else None,
-        }
-        for (nama, singkat), (ready, operasi, ritase, volume) in sumber
-    ]
     total = {
         kolom: sum(item[kolom] for item in baris)
         for kolom in ("ready", "operasi", "ritase", "volume")
     }
+    total["ritase_sistem"] = (
+        sum(item["ritase_sistem"] or 0 for item in baris) if ada_ritase_sistem else None
+    )
     total["utilisasi"] = _persentase(total["operasi"], total["ready"])
     total["rata_ritase"] = total["ritase"] / total["operasi"] if total["operasi"] else None
     return render(
@@ -211,7 +280,7 @@ def laporan(request):
         {
             "menu": "laporan",
             "ekspeditur": ekspeditur,
-            "waktu": WAKTU_CONTOH,
+            "ada_ritase_sistem": ada_ritase_sistem,
             "baris": baris,
             "total": total,
             "grafik": grafik_armada(baris, total),
@@ -226,15 +295,15 @@ def laporan(request):
 def laporan_armada(request):
     ekspeditur = _cakupan_dashboard(request.user)
     hari_ini = timezone.localdate()
-    tanggal_contoh = WAKTU_CONTOH.date()
-    tanggal = tanggal_laporan(request.GET.get("tanggal", tanggal_contoh.isoformat()), hari_ini)
+    tanggal = tanggal_laporan(request.GET.get("tanggal", ""), hari_ini)
     cari = request.GET.get("q", "").strip()[:120]
     tab_ekspeditur = []
     filter_ekspeditur = ""
     nama_ekspeditur = {}
     if ekspeditur is None:
-        nama_ekspeditur = {kode: singkat for kode, (_, singkat) in EKSPEDITUR.items()}
-        nama_ekspeditur.update(Ekspeditur.objects.values_list("kode", "nama_singkat"))
+        nama_ekspeditur = dict(
+            Ekspeditur.objects.filter(aktif=True).values_list("kode", "nama_singkat")
+        )
         kode_diminta = request.GET.get("ekspeditur", "")
         if kode_diminta in nama_ekspeditur:
             filter_ekspeditur = kode_diminta
@@ -255,6 +324,7 @@ def laporan_armada(request):
         ]
 
     kode_ekspeditur = ekspeditur.kode if ekspeditur is not None else filter_ekspeditur or None
+    sesi_nyata = sesi_shift_harian(tanggal, kode_ekspeditur, cari, nama_ekspeditur)
     return render(
         request,
         "monitoring/laporan_armada.html",
@@ -266,7 +336,31 @@ def laporan_armada(request):
             "cari": cari,
             "tab_ekspeditur": tab_ekspeditur,
             "filter_ekspeditur": filter_ekspeditur,
-            "sesi": sesi_armada_contoh(tanggal, kode_ekspeditur, cari, nama_ekspeditur),
+            "sesi": sesi_nyata,
+        },
+    )
+
+
+@never_cache
+@login_required
+@require_http_methods(["GET", "HEAD"])
+def detail_sesi_armada(request, kode):
+    ekspeditur = _cakupan_dashboard(request.user)
+    sesi_query = SesiShift.objects.filter(
+        simulasi=False, selesai__isnull=False
+    ).select_related("pengemudi", "ekspeditur", "truk")
+    if ekspeditur is not None:
+        sesi_query = sesi_query.filter(ekspeditur=ekspeditur)
+    sesi = get_object_or_404(sesi_query, kode=kode)
+    jejak = jejak_gps_sesi(sesi)
+    return render(
+        request,
+        "monitoring/partials/detail_sesi_armada.html",
+        {
+            "sesi": sesi,
+            "ringkasan": ringkasan_sesi_shift(sesi),
+            "jejak": jejak,
+            "ritase": sesi.daftar_ritase.all(),
         },
     )
 
@@ -279,24 +373,65 @@ def buat_laporan(request):
     if ekspeditur is None:
         raise PermissionDenied("Pembuatan laporan tersedia untuk akun Vendor.")
 
-    kunci = _kunci_laporan(request, ekspeditur)
-    catatan = request.session.get(kunci, {})
-    dipilih = tanggal_laporan(request.GET.get("tanggal", ""), timezone.localdate())
-    awal = {**catatan.get(dipilih.isoformat(), {}), "tanggal": dipilih}
+    hari_ini = timezone.localdate()
+    dipilih = tanggal_laporan(request.GET.get("tanggal", ""), hari_ini)
+    tersimpan = LaporanHarianEkspeditur.objects.filter(
+        ekspeditur=ekspeditur, tanggal=dipilih
+    ).first()
+
+    awal = {"tanggal": dipilih}
+    if tersimpan is not None:
+        for kolom in (
+            "ready",
+            "volume",
+            "operasi",
+            "ritase",
+            "target_volume",
+            "target_operasi",
+            "target_ritase",
+        ):
+            awal[kolom] = getattr(tersimpan, kolom)
+
     data = request.POST if request.method == "POST" else None
     form = BuatLaporanForm(data, initial=awal)
     if request.method == "POST" and form.is_valid():
-        tanggal = form.cleaned_data["tanggal"].isoformat()
-        nilai = {kolom: nilai for kolom, nilai in form.cleaned_data.items() if kolom != "tanggal"}
-        request.session[kunci] = {**catatan, tanggal: nilai}
-        messages.success(request, "Pratinjau laporan disimpan untuk sesi login ini.")
-        return redirect(reverse("monitoring:laporan", query={"tanggal": tanggal}))
+        isian = form.cleaned_data
+        tanggal_simpan = isian["tanggal"]
+        nilai = {kolom: isian[kolom] for kolom in isian if kolom != "tanggal"}
+        nilai["diinput_oleh"] = request.user
+        with transaction.atomic():
+            LaporanHarianEkspeditur.objects.update_or_create(
+                ekspeditur=ekspeditur,
+                tanggal=tanggal_simpan,
+                defaults=nilai,
+            )
+        messages.success(
+            request,
+            f"Laporan harian {tanggal_simpan.strftime('%d/%m/%Y')} berhasil disimpan.",
+        )
+        return redirect(
+            reverse("monitoring:laporan", query={"tanggal": tanggal_simpan.isoformat()})
+        )
+
+    tanggal_acuan = (
+        form.cleaned_data["tanggal"]
+        if request.method == "POST" and "tanggal" in getattr(form, "cleaned_data", {})
+        else dipilih
+    )
+    sistem = rekap_sistem_harian(tanggal_acuan, ekspeditur)["per_kode"].get(
+        ekspeditur.kode,
+        {"armada_aktif": 0, "operasi": 0, "sesi": 0, "ritase": 0, "volume_estimasi": 0},
+    )
     return render(
         request,
         "monitoring/buat_laporan.html",
         {
             "menu": "buat_laporan",
             "ekspeditur": ekspeditur,
+            "dipilih": tanggal_acuan,
+            "hari_ini": hari_ini,
+            "tersimpan": tersimpan,
+            "sistem": sistem,
             "form": form,
             "metrik": (
                 ("Volume pengiriman", "ton", form["volume"], form["target_volume"]),

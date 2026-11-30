@@ -56,6 +56,11 @@ body.login #container {
 .tonasa-admin .sidebar .brand { color: white; }
 .tonasa-admin .topbar .profile-dropdown :is(a, button) { color: var(--ink); }
 .tonasa-admin .topbar .profile-dropdown :is(a, button):hover { color: var(--chrome-strong); }
+.tonasa-admin .topbar .notif-list li { list-style: none; padding: 0; }
+.tonasa-admin .topbar .notif-link { color: var(--ink); }
+.tonasa-admin .topbar .notif-link:hover { color: var(--chrome-strong); }
+.tonasa-admin .topbar .notif-mark-read { color: var(--chrome-strong); background: var(--chrome-light); }
+.tonasa-admin .topbar .notif-mark-read:disabled { color: var(--muted); background: transparent; }
 .tonasa-admin main.content { padding: 0; }
 .tonasa-admin #content { width: auto; padding: 16px var(--workspace-gutter) 24px; }
 .tonasa-admin #content h1 {

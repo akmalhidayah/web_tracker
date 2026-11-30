@@ -33,6 +33,9 @@
         <header class="login-heading">
           <h1 id="judul-masuk">Masuk ke dashboard</h1>
         </header>
+        {% for message in messages %}
+          <p class="login-error" role="alert">{{ message }}</p>
+        {% endfor %}
         <form method="post" action="{% url 'monitoring:masuk' %}" class="login-form">
           {% csrf_token %}
           <input type="hidden" name="next" value="{{ next }}">
@@ -56,6 +59,14 @@
           </div>
           <button type="submit" class="button login-submit">Masuk</button>
         </form>
+        {% if google_tersedia %}
+          <div class="login-divider" lang="en">OR</div>
+          <form method="post" action="{% url 'monitoring:masuk_google' %}" class="login-google">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ next }}">
+            {% include 'monitoring/partials/tombol_google.html' with label='Masuk dengan Google' only %}
+          </form>
+        {% endif %}
       </div>
     </section>
   </main>

@@ -1,5 +1,4 @@
 {% extends 'monitoring/base.html' %}
-{% load tz %}
 
 {% block judul %}Lihat Laporan | Tracker Tonasa{% endblock %}
 
@@ -12,14 +11,9 @@
         {% if ekspeditur %}<p class="report-operator">{{ ekspeditur.nama }}</p>{% endif %}
       </div>
     </div>
-    {% if riwayat.pratinjau %}
-      <p class="report-heading-meta">Pratinjau · <time datetime="{{ riwayat.dipilih|date:'Y-m-d' }}">{{ riwayat.dipilih|date:'j F Y' }} WITA</time></p>
-    {% elif baris %}
-      <time class="report-heading-meta" datetime="{{ waktu|timezone:'Asia/Makassar'|date:'c' }}">
-        {{ waktu|timezone:'Asia/Makassar'|date:'j F Y' }} ·
-        <span>{{ waktu|timezone:'Asia/Makassar'|date:'H:i' }} WITA</span>
-      </time>
-    {% endif %}
+    <p class="report-heading-meta">
+      Laporan harian · <time datetime="{{ riwayat.dipilih|date:'Y-m-d' }}">{{ riwayat.dipilih|date:'j F Y' }} WITA</time>
+    </p>
   </header>
 {% endblock %}
 
@@ -43,7 +37,8 @@
               <th scope="col">Ready <small>unit</small></th>
               <th scope="col">Operasi <small>unit</small></th>
               <th scope="col">Utilisasi</th>
-              <th scope="col">Ritase <small>ret</small></th>
+              <th scope="col">Ritase <small>vendor</small></th>
+              {% if ada_ritase_sistem %}<th scope="col">Ritase GPS <small>sistem</small></th>{% endif %}
               <th scope="col">Rata-rata <small>ritase/unit</small></th>
               <th scope="col">Volume <small>ton</small></th>
             </tr>
@@ -51,11 +46,17 @@
           <tbody>
             {% for item in baris %}
               <tr>
-                <th scope="row" class="summary-name">{{ item.nama }}</th>
+                <th scope="row" class="summary-name">
+                  {{ item.nama }}
+                  {% if not item.sudah_lapor %}<small class="report-pending-badge">Belum lapor</small>{% endif %}
+                </th>
                 <td>{{ item.ready }}</td>
                 <td class="summary-operasi">{{ item.operasi }}</td>
                 <td><span class="report-utilisasi{% if not item.utilisasi %} is-zero{% endif %}">{{ item.utilisasi }}%</span></td>
                 <td class="summary-ritase">{{ item.ritase }}</td>
+                {% if ada_ritase_sistem %}
+                  <td>{% if item.ritase_sistem is None %}—{% else %}{{ item.ritase_sistem }}{% endif %}</td>
+                {% endif %}
                 <td>{% if item.rata_ritase is None %}—{% else %}{{ item.rata_ritase|floatformat:1 }}{% endif %}</td>
                 <td class="summary-volume">{{ item.volume }}</td>
               </tr>
@@ -68,6 +69,9 @@
               <td>{{ total.operasi }}</td>
               <td>{{ total.utilisasi }}%</td>
               <td>{{ total.ritase }}</td>
+              {% if ada_ritase_sistem %}
+                <td>{% if total.ritase_sistem is None %}—{% else %}{{ total.ritase_sistem }}{% endif %}</td>
+              {% endif %}
               <td>{% if total.rata_ritase is None %}—{% else %}{{ total.rata_ritase|floatformat:1 }}{% endif %}</td>
               <td>{{ total.volume }}</td>
             </tr>

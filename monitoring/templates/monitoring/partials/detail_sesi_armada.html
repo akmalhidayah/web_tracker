@@ -1,0 +1,84 @@
+<div class="sesi-detail-identitas">
+  <span class="sesi-lambung">{{ ringkasan.nomor }}</span>
+  <h3>{{ ringkasan.pengemudi }}</h3>
+  <p>{{ sesi.ekspeditur.nama }}</p>
+</div>
+
+<dl class="sesi-detail-ringkasan" aria-label="Ringkasan sesi">
+  <div>
+    <dt>Mulai</dt>
+    <dd><time datetime="{{ ringkasan.mulai|date:'c' }}">{{ ringkasan.mulai|date:'j M Y, H:i' }} WITA</time></dd>
+  </div>
+  <div>
+    <dt>Selesai</dt>
+    <dd><time datetime="{{ ringkasan.selesai|date:'c' }}">{{ ringkasan.selesai|date:'j M Y, H:i' }} WITA</time></dd>
+  </div>
+  <div><dt>Durasi</dt><dd>{{ ringkasan.durasi }}</dd></div>
+  <div><dt>Ritase</dt><dd>{{ ringkasan.ritase }} ret</dd></div>
+  <div><dt>Estimasi muatan</dt><dd>{{ ringkasan.estimasi_muatan }} ton</dd></div>
+</dl>
+
+{% if sesi.perlu_dicek or jejak.jumlah_jeda %}
+  <p class="sesi-detail-peringatan">
+    <strong>Perlu dicek.</strong>
+    {% if jejak.jumlah_jeda %}
+      Jejak GPS terputus di {{ jejak.jumlah_jeda }} bagian.
+    {% else %}
+      Sistem menandai data sesi ini untuk diperiksa.
+    {% endif %}
+  </p>
+{% endif %}
+
+<section class="sesi-detail-bagian" aria-labelledby="judul-jejak-sesi">
+  <h3 id="judul-jejak-sesi">Jejak GPS</h3>
+  {% if jejak.segmen %}
+    <div class="sesi-detail-peta" data-peta-sesi role="region" aria-label="Peta jejak GPS sesi"></div>
+    <p class="sesi-detail-pesan" data-pesan-peta hidden>Peta dasar gagal dimuat.</p>
+    <ul class="sesi-detail-legenda" aria-label="Legenda jejak GPS">
+      {% if jejak.segmen|length == 1 and jejak.segmen.0|length == 1 %}
+        <li><span class="jejak-tanda-awal"></span>Titik GPS tercatat</li>
+      {% else %}
+        <li><span class="jejak-tanda-awal"></span>Titik GPS pertama</li>
+        <li><span class="jejak-tanda-akhir"></span>Titik GPS terakhir</li>
+      {% endif %}
+      {% if jejak.jumlah_jeda %}<li><span class="jejak-tanda-jeda"></span>Jejak terputus</li>{% endif %}
+    </ul>
+    {{ jejak.segmen|json_script:"data-jejak-sesi" }}
+  {% elif jejak.ada_titik %}
+    <p class="sesi-detail-pesan">Kualitas titik GPS terlalu rendah untuk menampilkan jejak sesi ini.</p>
+  {% else %}
+    <p class="sesi-detail-pesan">Belum ada titik GPS yang tercatat untuk sesi ini.</p>
+  {% endif %}
+</section>
+
+<section class="sesi-detail-bagian" aria-labelledby="judul-ritase-sesi">
+  <h3 id="judul-ritase-sesi">Rincian ritase <small>WITA</small></h3>
+  {% if ritase %}
+    <ol class="sesi-detail-ritase">
+      {% for item in ritase %}
+        <li>
+          <div class="sesi-ritase-heading">
+            <h4>Ritase {{ item.urutan }}</h4>
+            {% if item.data_tidak_lengkap %}<span>Perlu dicek</span>{% endif %}
+          </div>
+          <dl>
+            <div>
+              <dt>Muat</dt>
+              <dd>Masuk <time datetime="{{ item.masuk_muat|date:'c' }}">{{ item.masuk_muat|date:'j M, H:i' }}</time></dd>
+              <dd>Keluar <time datetime="{{ item.keluar_muat|date:'c' }}">{{ item.keluar_muat|date:'j M, H:i' }}</time></dd>
+            </div>
+            <div>
+              <dt>Bongkar</dt>
+              <dd>Masuk <time datetime="{{ item.masuk_bongkar|date:'c' }}">{{ item.masuk_bongkar|date:'j M, H:i' }}</time></dd>
+              <dd>Keluar <time datetime="{{ item.keluar_bongkar|date:'c' }}">{{ item.keluar_bongkar|date:'j M, H:i' }}</time></dd>
+            </div>
+          </dl>
+        </li>
+      {% endfor %}
+    </ol>
+  {% elif ringkasan.ritase %}
+    <p class="sesi-detail-pesan">Rincian waktu ritase belum tersedia untuk sesi ini.</p>
+  {% else %}
+    <p class="sesi-detail-pesan">Belum ada ritase yang tercatat untuk sesi ini.</p>
+  {% endif %}
+</section>

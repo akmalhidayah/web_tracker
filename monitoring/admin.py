@@ -10,7 +10,16 @@ from django.views.decorators.debug import sensitive_post_parameters
 
 from .akun_sopir import simpan_akun_dan_penugasan_sopir
 from .forms import PengemudiForm, PenggunaTambahForm, PenggunaUbahForm
-from .models import AksesVendor, Ekspeditur, Pengemudi, Truk
+from .models import (
+    AksesVendor,
+    AkunGoogleWeb,
+    AreaOperasi,
+    Ekspeditur,
+    LaporanHarianEkspeditur,
+    Pengemudi,
+    SesiShift,
+    Truk,
+)
 from .panel import (
     SEMUA,
     PanelAdminMixin,
@@ -99,9 +108,20 @@ class PenggunaAdmin(KhususAdministrator, PanelAdminMixin, UserAdmin):
         return chip_ekspeditur(akses.ekspeditur) if akses else "Belum ditetapkan"
 
     def save_model(self, request, obj, form, change):
+        email_lama = (
+            User.objects.filter(pk=obj.pk).values_list("email", flat=True).first()
+            if change
+            else None
+        )
         admin_akun = form.cleaned_data["peran"] == form.ADMIN
         obj.is_staff = obj.is_superuser = admin_akun
         super().save_model(request, obj, form, change)
+        if (
+            change
+            and email_lama is not None
+            and email_lama.strip().casefold() != (obj.email or "").strip().casefold()
+        ):
+            AkunGoogleWeb.objects.filter(pengguna=obj).delete()
         if admin_akun:
             AksesVendor.objects.filter(pengguna=obj).delete()
         else:
@@ -274,13 +294,13 @@ class PengemudiAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
     panel_cari = "Cari nama, nomor HP, atau ekspeditur…"
     form = PengemudiForm
     fieldsets = (
-        (None, {"fields": ("nama", "ekspeditur", "aktif")}),
+        (None, {"fields": ("foto_baru", "nama", "email", "ekspeditur", "aktif")}),
         ("Akun aplikasi sopir", {"fields": ("nomor_hp", "pin_baru")}),
         ("Penugasan", {"fields": ("truk_ditugaskan",)}),
     )
     list_display = ("nama", "ekspeditur_chip", "nomor_hp_tampil", "login_mobile", "status")
     list_filter = ("ekspeditur", "aktif")
-    search_fields = ("nama", "nomor_hp", "ekspeditur__nama")
+    search_fields = ("nama", "email", "nomor_hp", "ekspeditur__nama")
     list_select_related = ("ekspeditur", "akun_sopir")
 
     def save_model(self, request, obj, form, change):
@@ -291,6 +311,7 @@ class PengemudiAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
             pin_baru=form.cleaned_data["pin_baru"],
             truk_ids={truk.pk for truk in form.cleaned_data["truk_ditugaskan"]},
             ekspeditur_sebelumnya=sebelumnya.ekspeditur_id if sebelumnya else None,
+            email_sebelumnya=sebelumnya.email if sebelumnya else None,
         )
 
     @admin.display(description="Ekspeditur", ordering="ekspeditur__nama")
@@ -303,7 +324,7 @@ class PengemudiAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
 
     @admin.display(description="Login mobile")
     def login_mobile(self, obj):
-        if getattr(obj, "akun_sopir", None) is None:
+        if getattr(obj, "akun_sopir", None) is None and not obj.email:
             return "Belum diaktifkan"
         return pil_status(obj.aktif and obj.ekspeditur.aktif)
 
@@ -333,3 +354,93 @@ def teks_ton(nilai):
     """Kapasitas dalam ton: 30,00 tampil 30, sedangkan 27,5 tetap 27,5."""
     utuh = nilai == nilai.to_integral_value()
     return number_format(nilai, decimal_pos=0 if utuh else 2)
+
+
+@admin.register(AreaOperasi)
+class AreaOperasiAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
+    panel_ikon = "peta"
+    panel_tambah = "Area Operasi"
+    panel_deskripsi = "Batas poligon muat/bongkar dan durasi diam minimum untuk perhitungan ritase."
+    panel_cari = "Cari nama atau kode area…"
+    list_display = ("nama", "kode", "jenis", "durasi_minimum_detik", "versi", "status")
+    list_filter = ("jenis", "aktif")
+    search_fields = ("nama", "kode")
+
+    @admin.display(description="Status", ordering="aktif")
+    def status(self, obj):
+        return pil_status(obj.aktif)
+
+    def panel_tab(self, request):
+        return opsi_status()
+
+
+@admin.register(SesiShift)
+class SesiShiftAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
+    panel_ikon = "truk"
+    panel_judul = "Sesi Shift"
+    panel_deskripsi = "Riwayat sesi pelacakan sopir, nomor lambung, status perjalanan, dan ritase."
+    panel_cari = "Cari kode sesi, nomor lambung, atau pengemudi…"
+    list_display = ("kode", "truk", "pengemudi", "ekspeditur_chip", "mulai", "selesai", "tahap", "ritase", "perlu_dicek")
+    list_filter = ("ekspeditur", "tahap", "perlu_dicek")
+    search_fields = ("kode", "truk__nomor", "pengemudi__nama")
+    list_select_related = ("truk", "pengemudi", "ekspeditur")
+    readonly_fields = ("kode", "instalasi", "ack_seq", "dibuat_pada")
+
+    def has_add_permission(self, request):
+        return False
+
+    @admin.display(description="Ekspeditur", ordering="ekspeditur__nama")
+    def ekspeditur_chip(self, obj):
+        return chip_ekspeditur(obj.ekspeditur)
+
+    def panel_tab(self, request):
+        return tab_ekspeditur()
+
+
+@admin.register(LaporanHarianEkspeditur)
+class LaporanHarianEkspediturAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
+    panel_ikon = "laporan"
+    panel_judul = "Laporan Harian Vendor"
+    panel_tambah = "Laporan Harian"
+    panel_deskripsi = "Laporan produksi harian yang diinput manual oleh tiap Ekspeditur menurut tanggal WITA."
+    panel_cari = "Cari nama atau kode ekspeditur…"
+    list_display = (
+        "tanggal_wita",
+        "ekspeditur_chip",
+        "ready",
+        "operasi",
+        "ritase",
+        "volume",
+        "pembuat",
+        "diperbarui",
+    )
+    list_filter = ("ekspeditur", "tanggal")
+    search_fields = ("ekspeditur__nama", "ekspeditur__nama_singkat", "ekspeditur__kode")
+    list_select_related = ("ekspeditur", "diinput_oleh")
+    readonly_fields = ("dibuat_pada", "diperbarui_pada")
+
+    @admin.display(description="Tanggal (WITA)", ordering="tanggal")
+    def tanggal_wita(self, obj):
+        return date_format(obj.tanggal, "j M Y")
+
+    @admin.display(description="Ekspeditur", ordering="ekspeditur__nama")
+    def ekspeditur_chip(self, obj):
+        return chip_ekspeditur(obj.ekspeditur)
+
+    @admin.display(description="Diinput oleh")
+    def pembuat(self, obj):
+        if obj.diinput_oleh is None:
+            return "—"
+        return obj.diinput_oleh.get_full_name() or obj.diinput_oleh.username
+
+    @admin.display(description="Diperbarui", ordering="diperbarui_pada")
+    def diperbarui(self, obj):
+        return date_format(localtime(obj.diperbarui_pada), "j M Y H:i")
+
+    def save_model(self, request, obj, form, change):
+        if obj.diinput_oleh_id is None:
+            obj.diinput_oleh = request.user
+        super().save_model(request, obj, form, change)
+
+    def panel_tab(self, request):
+        return tab_ekspeditur()

@@ -13,6 +13,20 @@
       {% endif %}
     </td>
   {% endfor %}
+  <td>
+    {% if item.ritase_sistem is None %}
+      <span class="history-unavailable">—</span>
+    {% else %}
+      {{ item.ritase_sistem|floatformat:"0g" }}
+      <small class="history-target">
+        {% if item.selisih_ritase %}
+          Selisih {% if item.selisih_ritase > 0 %}+{% endif %}{{ item.selisih_ritase|floatformat:"0g" }}
+        {% else %}
+          Sesuai GPS
+        {% endif %}
+      </small>
+    {% endif %}
+  </td>
   <td>{% if item.rata_ritase is None %}<span class="history-unavailable">—</span>{% else %}{{ item.rata_ritase|floatformat:"1g" }}{% endif %}</td>
   <td>{% if item.muatan is None %}<span class="history-unavailable">—</span>{% else %}{{ item.muatan|floatformat:"1g" }}{% endif %}</td>
 </tr>

@@ -50,22 +50,54 @@ def simpan_penugasan(pengemudi, truk_ids):
     ])
 
 
-def simpan_akun_dan_penugasan_sopir(pengemudi, *, pin_baru, truk_ids, ekspeditur_sebelumnya):
+def simpan_akun_dan_penugasan_sopir(
+    pengemudi, *, pin_baru, truk_ids, ekspeditur_sebelumnya, email_sebelumnya=None
+):
     akun = getattr(pengemudi, "akun_sopir", None)
+    email_berubah = (
+        email_sebelumnya is not None
+        and email_sebelumnya.strip().casefold() != (pengemudi.email or "").strip().casefold()
+    )
     if pin_baru:
-        atur_pin(pengemudi, pengemudi.nomor_hp, pin_baru)
-    elif akun and (
-        not pengemudi.aktif
-        or pengemudi.ekspeditur_id != ekspeditur_sebelumnya
-        or akun.nomor_hp != pengemudi.nomor_hp
-    ):
-        AkunSopir.objects.filter(pk=akun.pk).update(nomor_hp=pengemudi.nomor_hp)
-        SesiLoginSopir.objects.filter(akun=akun).delete()
+        akun = atur_pin(pengemudi, pengemudi.nomor_hp, pin_baru)
+        if email_berubah and akun.sub_google:
+            AkunSopir.objects.filter(pk=akun.pk).update(sub_google=None)
+    elif akun:
+        perlu_cabut_sesi = (
+            not pengemudi.aktif
+            or pengemudi.ekspeditur_id != ekspeditur_sebelumnya
+            or (pengemudi.nomor_hp and akun.nomor_hp != pengemudi.nomor_hp)
+        )
+        pembaruan = {}
+        if perlu_cabut_sesi and pengemudi.nomor_hp:
+            pembaruan["nomor_hp"] = pengemudi.nomor_hp
+        if email_berubah and akun.sub_google:
+            pembaruan["sub_google"] = None
+        if pembaruan:
+            AkunSopir.objects.filter(pk=akun.pk).update(**pembaruan)
+        if perlu_cabut_sesi:
+            SesiLoginSopir.objects.filter(akun=akun).delete()
     simpan_penugasan(pengemudi, truk_ids)
 
 
 def hash_token(token):
     return sha256(token.encode()).hexdigest()
+
+
+def verifikasi_pin_sopir(akun, pin, sekarang):
+    """Dipanggil di transaksi yang mengunci akun sopir."""
+    if akun.terkunci_sampai and akun.terkunci_sampai > sekarang:
+        return 429
+    if not check_password(pin, akun.pin_hash):
+        akun.percobaan_gagal = 1 if akun.terkunci_sampai else akun.percobaan_gagal + 1
+        akun.terkunci_sampai = sekarang + timedelta(minutes=15) if akun.percobaan_gagal >= 5 else None
+        akun.save(update_fields=["percobaan_gagal", "terkunci_sampai"])
+        return 429 if akun.terkunci_sampai else 401
+    if akun.percobaan_gagal:
+        akun.percobaan_gagal = 0
+        akun.terkunci_sampai = None
+        akun.save(update_fields=["percobaan_gagal", "terkunci_sampai"])
+    return 200
 
 
 @transaction.atomic
@@ -75,20 +107,15 @@ def login_sopir(nomor, pin, instalasi):
     if akun is None or not (akun.pengemudi.aktif and akun.pengemudi.ekspeditur.aktif):
         make_password(pin)
         return None, None, 401
-    if akun.terkunci_sampai and akun.terkunci_sampai > sekarang:
-        return None, None, 429
-    if not check_password(pin, akun.pin_hash):
-        akun.percobaan_gagal = 1 if akun.terkunci_sampai else akun.percobaan_gagal + 1
-        akun.terkunci_sampai = sekarang + timedelta(minutes=15) if akun.percobaan_gagal >= 5 else None
-        akun.save(update_fields=["percobaan_gagal", "terkunci_sampai"])
-        return None, None, 429 if akun.terkunci_sampai else 401
+    status = verifikasi_pin_sopir(akun, pin, sekarang)
+    if status != 200:
+        return None, None, status
+    return akun, buat_sesi_login_sopir(akun, instalasi, sekarang), 200
 
-    if akun.percobaan_gagal:
-        akun.percobaan_gagal = 0
-        akun.terkunci_sampai = None
-        akun.save(update_fields=["percobaan_gagal", "terkunci_sampai"])
+
+def buat_sesi_login_sopir(akun, instalasi, sekarang):
     token = token_urlsafe(32)
     SesiLoginSopir.objects.update_or_create(akun=akun, defaults={
         "instalasi": instalasi, "token_hash": hash_token(token), "kedaluwarsa": sekarang + MASA_LOGIN_SOPIR,
     })
-    return akun, token, 200
+    return token

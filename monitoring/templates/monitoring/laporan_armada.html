@@ -1,6 +1,14 @@
 {% extends 'monitoring/base.html' %}
+{% load aset %}
 
 {% block judul %}Laporan Armada | Tracker Tonasa{% endblock %}
+
+{% block aset %}
+  {% if sesi %}
+    <link rel="stylesheet" href="{% aset_versi 'monitoring/app/monitoring.css' %}">
+    <script type="module" src="{% aset_versi 'monitoring/app/detail-sesi-armada.js' %}"></script>
+  {% endif %}
+{% endblock %}
 
 {% block pengantar %}
   <header class="panel report-heading">
@@ -11,7 +19,9 @@
         {% if ekspeditur %}<p class="report-operator">{{ ekspeditur.nama }}</p>{% endif %}
       </div>
     </div>
-    <div class="report-heading-meta"><span class="demo-label">Data contoh</span></div>
+    <div class="report-heading-meta">
+      <time datetime="{{ tanggal|date:'Y-m-d' }}">{{ tanggal|date:'j F Y' }} WITA</time>
+    </div>
   </header>
 {% endblock %}
 
@@ -50,6 +60,7 @@
               <th scope="col">Durasi</th>
               <th scope="col">Ritase <small>ret</small></th>
               <th scope="col">Estimasi muatan <small>ton</small></th>
+              <th scope="col" class="sesi-aksi" aria-label="Detail sesi"></th>
             </tr>
           </thead>
           <tbody>
@@ -67,6 +78,14 @@
                 <td>{{ item.durasi }}</td>
                 <td class="sesi-ritase">{{ item.ritase }}</td>
                 <td>{{ item.estimasi_muatan }}</td>
+                <td class="sesi-aksi">
+                  <button type="button" class="icon-button sesi-detail-button"
+                    data-detail-sesi="{% url 'monitoring:detail_sesi_armada' item.kode %}" aria-haspopup="dialog"
+                    title="Lihat detail sesi"
+                    aria-label="Lihat detail sesi {{ item.nomor }}, {{ item.mulai|date:'H:i' }} WITA">
+                    {% include 'monitoring/partials/ikon.html' with ikon='info' only %}
+                  </button>
+                </td>
               </tr>
             {% endfor %}
           </tbody>
@@ -79,4 +98,17 @@
       </p>
     {% endif %}
   </section>
+  {% if sesi %}
+    <dialog class="sesi-detail" id="detail-sesi-armada" aria-labelledby="judul-detail-sesi">
+      <header class="sesi-detail-header">
+        <h2 id="judul-detail-sesi">Detail Sesi</h2>
+        <form method="dialog">
+          <button type="submit" class="icon-button sesi-detail-close" aria-label="Tutup detail sesi" autofocus>
+            {% include 'monitoring/partials/ikon.html' with ikon='tutup' only %}
+          </button>
+        </form>
+      </header>
+      <div class="sesi-detail-content" data-konten-detail></div>
+    </dialog>
+  {% endif %}
 {% endblock %}

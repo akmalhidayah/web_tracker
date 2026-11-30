@@ -7,7 +7,11 @@
 
 {% block konten %}
   {% for message in messages %}
-    <p class="profile-notice" role="status">{{ message }}</p>
+    {% if message.level == DEFAULT_MESSAGE_LEVELS.ERROR %}
+      <p class="login-error" role="alert">{{ message }}</p>
+    {% else %}
+      <p class="profile-notice" role="status">{{ message }}</p>
+    {% endif %}
   {% endfor %}
   <div class="profile-layout">
     <section class="panel profile-card profile-identity" aria-labelledby="identitas-akun">
@@ -45,6 +49,27 @@
             <h2 id="keamanan-akun">Keamanan akun</h2>
           </header>
           <a class="button" href="{% url 'monitoring:ganti_sandi' %}">Ganti kata sandi</a>
+        </section>
+      {% endif %}
+      {% if google_tersedia and user.has_usable_password %}
+        <section class="panel profile-card" aria-labelledby="akun-google">
+          <header class="profile-card-heading">
+            <h2 id="akun-google">Akun Google</h2>
+          </header>
+          {% if user.akun_google %}
+            <p>Akun Google terhubung.</p>
+          {% else %}
+            <form class="profile-form" method="post" action="{% url 'monitoring:hubungkan_google' %}">
+              {% csrf_token %}
+              <div class="profile-field">
+                <label for="sandi-google">Kata sandi Tracker saat ini</label>
+                <input id="sandi-google" type="password" name="password" autocomplete="current-password" required>
+              </div>
+              <div class="profile-form-actions">
+                {% include 'monitoring/partials/tombol_google.html' with label='Hubungkan akun Google' only %}
+              </div>
+            </form>
+          {% endif %}
         </section>
       {% endif %}
     </div>

@@ -1,0 +1,1039 @@
+from dataclasses import dataclass
+from datetime import datetime, time, timedelta
+import math
+from secrets import token_hex
+import threading
+
+from django.conf import settings
+from django.db import IntegrityError, transaction
+from django.db.models import F, Max
+from django.utils import timezone
+from django.utils.timezone import localtime
+
+from .akun_sopir import VERSI_PERSETUJUAN_SOPIR, truk_untuk_sopir
+from .data_contoh import AREA, CABANG_RUTE, EKSPEDITUR, RUTE
+from .models import (
+    AreaOperasi,
+    Ekspeditur,
+    KejadianPerangkat,
+    Pengemudi,
+    RitasePerjalanan,
+    SesiShift,
+    StatusTerakhirTruk,
+    TahapPerjalanan,
+    TitikGps,
+    Truk,
+)
+
+
+AMBANG_DIAM_MPS = 1.5
+AKURASI_MAKSIMUM_M = 30.0
+KECEPATAN_MAKSIMUM_MPS = 45.0
+JEDA_DATA_TIDAK_LENGKAP_DETIK = 600.0
+JEDA_RESET_DWELL_DETIK = 180.0
+VERSI_RUTE = 4
+
+_KONDISI_STREAM_ARMADA = threading.Condition()
+_VERSI_STREAM_ARMADA = 0
+
+
+def siarkan_perubahan_armada():
+    global _VERSI_STREAM_ARMADA
+    with _KONDISI_STREAM_ARMADA:
+        _VERSI_STREAM_ARMADA += 1
+        _KONDISI_STREAM_ARMADA.notify_all()
+
+
+def ambil_versi_stream_armada():
+    with _KONDISI_STREAM_ARMADA:
+        return _VERSI_STREAM_ARMADA
+
+
+def tunggu_perubahan_armada(versi_sebelumnya, timeout_detik=2.0):
+    with _KONDISI_STREAM_ARMADA:
+        if _VERSI_STREAM_ARMADA == versi_sebelumnya:
+            _KONDISI_STREAM_ARMADA.wait(timeout=timeout_detik)
+        return _VERSI_STREAM_ARMADA
+
+
+@dataclass(frozen=True)
+class SpesifikasiArea:
+    jenis: str
+    nama: str
+    lat_pin: float
+    lon_pin: float
+    poligon: list
+    durasi_minimum_detik: int
+    versi: int = 1
+
+
+def _poligon_muat(lat, lon):
+    lat_selatan = lat - 150.0 / 110_574.0
+    lat_utara = lat + 100.0 / 110_574.0
+    d_lon = 100.0 / (111_320.0 * math.cos(math.radians(lat)))
+    return [
+        [lat_selatan, lon - d_lon],
+        [lat_selatan, lon + d_lon],
+        [lat_utara, lon + d_lon],
+        [lat_utara, lon - d_lon],
+    ]
+
+
+AREA_BAWAAN = (
+    SpesifikasiArea(
+        jenis=AreaOperasi.Jenis.MUAT,
+        nama="Area Pengangkutan Clinker PT. Semen Tonasa",
+        lat_pin=AREA[0]["posisi"][0],
+        lon_pin=AREA[0]["posisi"][1],
+        poligon=_poligon_muat(*AREA[0]["posisi"]),
+        durasi_minimum_detik=4,
+        versi=8,
+    ),
+    SpesifikasiArea(
+        jenis=AreaOperasi.Jenis.BONGKAR,
+        nama="Area Pembongkaran Clinker PT. Semen Tonasa",
+        lat_pin=AREA[1]["posisi"][0],
+        lon_pin=AREA[1]["posisi"][1],
+        # Ikuti tepi dermaga dengan tambahan sekitar 10 m di sisi selatan.
+        poligon=[
+            [-4.8179988, 119.4814282],
+            [-4.8180807, 119.4815300],
+            [-4.8177703, 119.4852440],
+            [-4.8174011, 119.4854002],
+            [-4.8176876, 119.4814185],
+        ],
+        durasi_minimum_detik=4,
+        versi=7,
+    ),
+)
+
+
+def pastikan_area_bawaan():
+    dibuat = 0
+    kode_bawaan = {
+        AreaOperasi.Jenis.MUAT: "muat-crusher-2",
+        AreaOperasi.Jenis.BONGKAR: "bongkar-biringkassi",
+    }
+    for item in AREA_BAWAAN:
+        objek, baru = AreaOperasi.objects.get_or_create(
+            kode=kode_bawaan[item.jenis],
+            defaults={
+                "nama": item.nama,
+                "jenis": item.jenis,
+                "lat_pin": item.lat_pin,
+                "lon_pin": item.lon_pin,
+                "poligon": item.poligon,
+                "durasi_minimum_detik": item.durasi_minimum_detik,
+                "versi": item.versi,
+                "aktif": True,
+            },
+        )
+        if not baru and objek.versi < item.versi:
+            objek.nama = item.nama
+            objek.lat_pin = item.lat_pin
+            objek.lon_pin = item.lon_pin
+            objek.poligon = item.poligon
+            objek.versi = item.versi
+            objek.save(update_fields=["nama", "lat_pin", "lon_pin", "poligon", "versi"])
+        dibuat += baru
+    return dibuat
+
+
+def ambil_area_aktif():
+    tersimpan = list(AreaOperasi.objects.filter(aktif=True))
+    if tersimpan:
+        return tersimpan
+    return list(AREA_BAWAAN)
+
+
+def konfigurasi_telemetri(daftar_area=None):
+    area = daftar_area if daftar_area is not None else ambil_area_aktif()
+    versi_area = max((getattr(item, "versi", 1) for item in area), default=1)
+    return {
+        "config": {
+            "record_moving_s": settings.SOPIR_REKAM_BERGERAK_DETIK,
+            "record_idle_s": settings.SOPIR_REKAM_DIAM_DETIK,
+            "upload_s": settings.SOPIR_UPLOAD_DETIK,
+        },
+        "area_version": versi_area,
+        "route_version": VERSI_RUTE,
+    }
+
+
+def titik_dalam_poligon(lat, lon, poligon):
+    if len(poligon) < 3:
+        return False
+    di_dalam = False
+    j = len(poligon) - 1
+    for i in range(len(poligon)):
+        yi, xi = poligon[i][0], poligon[i][1]
+        yj, xj = poligon[j][0], poligon[j][1]
+        if (yi > lat) != (yj > lat):
+            batas_x = (xj - xi) * (lat - yi) / (yj - yi) + xi
+            if lon < batas_x:
+                di_dalam = not di_dalam
+        j = i
+    return di_dalam
+
+
+def kualitas_titik_buruk(akurasi, kecepatan):
+    if not (math.isfinite(akurasi) and math.isfinite(kecepatan)):
+        return True
+    return akurasi < 0 or akurasi > AKURASI_MAKSIMUM_M or abs(kecepatan) > KECEPATAN_MAKSIMUM_MPS
+
+
+def tutup_sesi_kedaluwarsa(sekarang=None):
+    waktu = sekarang or timezone.now()
+    batas = timedelta(hours=settings.BATAS_SESI_JAM)
+    return SesiShift.objects.filter(
+        selesai__isnull=True,
+        mulai__lte=waktu - batas,
+    ).update(
+        selesai=F("mulai") + batas,
+        cara_selesai=SesiShift.CaraSelesai.OTOMATIS,
+    )
+
+
+def _normalisasi_waktu_mulai(waktu_klien, sekarang):
+    if waktu_klien is None:
+        return sekarang
+    batas_maju = sekarang + timedelta(minutes=5)
+    batas_mundur = sekarang - timedelta(hours=settings.BATAS_SESI_JAM)
+    if waktu_klien > batas_maju:
+        return sekarang
+    if waktu_klien < batas_mundur:
+        return batas_mundur
+    return waktu_klien
+
+
+def mulai_shift_sopir(akun, *, truk_id, instalasi, waktu_mulai=None, simulasi=False):
+    if simulasi and not getattr(settings, "SOPIR_IZINKAN_SIMULASI", False):
+        return None, "Pelacakan simulasi hanya diizinkan pada lingkungan demo.", 403
+
+    sekarang = timezone.now()
+    tutup_sesi_kedaluwarsa(sekarang)
+    if not akun.persetujuan.filter(versi=VERSI_PERSETUJUAN_SOPIR).exists():
+        return None, "Setujui kebijakan privasi sebelum memulai sesi.", 409
+
+    with transaction.atomic():
+        pengemudi = Pengemudi.objects.select_for_update().get(pk=akun.pengemudi_id)
+        truk = truk_untuk_sopir(pengemudi).select_for_update().filter(pk=truk_id).first()
+        if truk is None:
+            return None, "Truk ini tidak lagi ditugaskan kepada Anda.", 409
+
+        sesi_sopir = (
+            SesiShift.objects.select_for_update()
+            .select_related("truk")
+            .filter(pengemudi=pengemudi, selesai__isnull=True)
+            .first()
+        )
+        if sesi_sopir is not None:
+            if sesi_sopir.truk_id == truk.pk and sesi_sopir.simulasi == bool(simulasi):
+                return sesi_sopir, None, 200
+            return None, "Selesaikan sesi aktif sebelumnya terlebih dahulu.", 409
+
+        if SesiShift.objects.select_for_update().filter(truk=truk, selesai__isnull=True).exists():
+            return None, "Nomor lambung ini sedang digunakan pada sesi aktif lain.", 409
+
+        mulai = _normalisasi_waktu_mulai(waktu_mulai, sekarang)
+        try:
+            sesi = SesiShift.objects.create(
+                kode=f"shf_{token_hex(8)}",
+                pengemudi=pengemudi,
+                truk=truk,
+                ekspeditur_id=pengemudi.ekspeditur_id,
+                instalasi=instalasi,
+                mulai=mulai,
+                simulasi=bool(simulasi),
+                state_mesin=_serialisasi_state_mesin(_state_mesin_awal()),
+            )
+        except IntegrityError:
+            return None, "Sesi aktif sudah berjalan. Muat ulang dan coba lagi.", 409
+
+        if akun.truk_terpilih_id != truk.pk:
+            akun.truk_terpilih = truk
+            akun.save(update_fields=["truk_terpilih"])
+
+        if not sesi.simulasi:
+            StatusTerakhirTruk.objects.update_or_create(
+                truk=truk,
+                defaults={
+                    "sesi": sesi,
+                    "pengemudi": pengemudi,
+                    "lat": None,
+                    "lon": None,
+                    "arah": 0.0,
+                    "kecepatan": 0.0,
+                    "akurasi": None,
+                    "waktu_gps": None,
+                    "tahap": TahapPerjalanan.KOSONG,
+                    "ritase_sesi": 0,
+                    "baterai": None,
+                    "sedang_dicas": None,
+                },
+            )
+            transaction.on_commit(siarkan_perubahan_armada)
+        return sesi, None, 201
+
+
+def selesai_shift_sopir(akun, *, kode_sesi, waktu_selesai=None, otomatis=False):
+    sekarang = timezone.now()
+    tutup_sesi_kedaluwarsa(sekarang)
+    with transaction.atomic():
+        sesi = (
+            SesiShift.objects.select_for_update()
+            .select_related("truk")
+            .filter(kode=kode_sesi, pengemudi_id=akun.pengemudi_id)
+            .first()
+        )
+        if sesi is None:
+            return None, "Sesi shift tidak ditemukan.", 404
+        if sesi.selesai is not None:
+            if (
+                sesi.cara_selesai == SesiShift.CaraSelesai.OTOMATIS
+                and not otomatis
+                and waktu_selesai is not None
+            ):
+                akhir_asli = max(sesi.mulai, waktu_selesai)
+                if akhir_asli < sesi.selesai:
+                    sesi.selesai = akhir_asli
+                    sesi.cara_selesai = SesiShift.CaraSelesai.MANUAL
+                    sesi.save(update_fields=["selesai", "cara_selesai"])
+                    if not sesi.simulasi:
+                        transaction.on_commit(siarkan_perubahan_armada)
+            return sesi, None, 200
+
+        akhir = waktu_selesai or sekarang
+        batas_maks = sesi.mulai + timedelta(hours=settings.BATAS_SESI_JAM)
+        if akhir < sesi.mulai:
+            akhir = sesi.mulai
+        if akhir > batas_maks:
+            akhir = batas_maks
+            otomatis = True
+
+        sesi.selesai = akhir
+        sesi.cara_selesai = (
+            SesiShift.CaraSelesai.OTOMATIS if otomatis else SesiShift.CaraSelesai.MANUAL
+        )
+        sesi.save(update_fields=["selesai", "cara_selesai"])
+        if not sesi.simulasi:
+            transaction.on_commit(siarkan_perubahan_armada)
+        return sesi, None, 200
+
+
+def _state_mesin_awal():
+    return {
+        "versi": 1,
+        "tahap": TahapPerjalanan.KOSONG,
+        "area_durasi_min": None,
+        "masuk_area": None,
+        "diam_sejak": None,
+        "valid": False,
+        "di_luar": 0,
+        "siklus_muat": None,
+        "siklus_tidak_lengkap": False,
+        "perlu_dicek": False,
+        "terakhir_waktu": None,
+        "ack_seq": -1,
+    }
+
+
+def _serialisasi_state_mesin(state):
+    siklus = state["siklus_muat"]
+    return {
+        "versi": 1,
+        "tahap": state["tahap"],
+        "area_durasi_min": state["area_durasi_min"],
+        "masuk_area": state["masuk_area"].isoformat() if state["masuk_area"] else None,
+        "diam_sejak": state["diam_sejak"].isoformat() if state["diam_sejak"] else None,
+        "valid": bool(state["valid"]),
+        "di_luar": int(state["di_luar"]),
+        "siklus_muat": [siklus[0].isoformat(), siklus[1].isoformat()] if siklus else None,
+        "siklus_tidak_lengkap": bool(state["siklus_tidak_lengkap"]),
+        "perlu_dicek": bool(state["perlu_dicek"]),
+        "terakhir_waktu": (
+            state["terakhir_waktu"].isoformat() if state["terakhir_waktu"] else None
+        ),
+        "ack_seq": int(state["ack_seq"]),
+    }
+
+
+def _urai_state_mesin(mentah):
+    if not isinstance(mentah, dict) or mentah.get("versi") != 1:
+        return None
+    urai_waktu = lambda nilai: datetime.fromisoformat(nilai) if nilai else None
+    siklus = mentah.get("siklus_muat")
+    return {
+        "versi": 1,
+        "tahap": mentah.get("tahap", TahapPerjalanan.KOSONG),
+        "area_durasi_min": mentah.get("area_durasi_min"),
+        "masuk_area": urai_waktu(mentah.get("masuk_area")),
+        "diam_sejak": urai_waktu(mentah.get("diam_sejak")),
+        "valid": bool(mentah.get("valid", False)),
+        "di_luar": int(mentah.get("di_luar", 0)),
+        "siklus_muat": (
+            (urai_waktu(siklus[0]), urai_waktu(siklus[1]))
+            if isinstance(siklus, list) and len(siklus) == 2
+            else None
+        ),
+        "siklus_tidak_lengkap": bool(mentah.get("siklus_tidak_lengkap", False)),
+        "perlu_dicek": bool(mentah.get("perlu_dicek", False)),
+        "terakhir_waktu": urai_waktu(mentah.get("terakhir_waktu")),
+        "ack_seq": int(mentah.get("ack_seq", -1)),
+    }
+
+
+def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None):
+    area = daftar_area if daftar_area is not None else ambil_area_aktif()
+    area_muat = [item for item in area if item.jenis == AreaOperasi.Jenis.MUAT]
+    area_bongkar = [item for item in area if item.jenis == AreaOperasi.Jenis.BONGKAR]
+
+    state = dict(state_awal) if state_awal is not None else _state_mesin_awal()
+    tahap = state["tahap"]
+    area_durasi_min = state["area_durasi_min"]
+    masuk_area = state["masuk_area"]
+    diam_sejak = state["diam_sejak"]
+    valid = state["valid"]
+    di_luar = state["di_luar"]
+    siklus_muat = state["siklus_muat"]
+    siklus_tidak_lengkap = state["siklus_tidak_lengkap"]
+    perlu_dicek = state["perlu_dicek"]
+    terakhir_waktu = state["terakhir_waktu"]
+    ack_seq = state["ack_seq"]
+    ritase_sah = []
+
+    for titik in daftar_titik:
+        if titik.seq > ack_seq:
+            ack_seq = titik.seq
+        if terakhir_waktu is not None:
+            if titik.waktu_gps <= terakhir_waktu:
+                continue
+            selisih = (titik.waktu_gps - terakhir_waktu).total_seconds()
+            if selisih > JEDA_DATA_TIDAK_LENGKAP_DETIK:
+                perlu_dicek = True
+                if tahap != TahapPerjalanan.KOSONG:
+                    siklus_tidak_lengkap = True
+            if selisih > JEDA_RESET_DWELL_DETIK:
+                diam_sejak = None
+        terakhir_waktu = titik.waktu_gps
+
+        if titik.kualitas_buruk:
+            continue
+
+        muat = next(
+            (item for item in area_muat if titik_dalam_poligon(titik.lat, titik.lon, item.poligon)),
+            None,
+        )
+        bongkar = next(
+            (
+                item
+                for item in area_bongkar
+                if titik_dalam_poligon(titik.lat, titik.lon, item.poligon)
+            ),
+            None,
+        )
+
+        if muat is not None and tahap in (TahapPerjalanan.BERMUATAN, TahapPerjalanan.BONGKAR):
+            perlu_dicek = True
+            tahap = TahapPerjalanan.MUAT
+            area_durasi_min = muat.durasi_minimum_detik
+            masuk_area = titik.waktu_gps
+            diam_sejak = titik.waktu_gps if abs(titik.kecepatan) <= AMBANG_DIAM_MPS else None
+            valid = bool(diam_sejak and muat.durasi_minimum_detik == 0)
+            di_luar = 0
+            siklus_muat = None
+            siklus_tidak_lengkap = False
+            continue
+
+        if tahap == TahapPerjalanan.KOSONG:
+            if muat is not None:
+                tahap = TahapPerjalanan.MUAT
+                area_durasi_min = muat.durasi_minimum_detik
+                masuk_area = titik.waktu_gps
+                diam_sejak = titik.waktu_gps if abs(titik.kecepatan) <= AMBANG_DIAM_MPS else None
+                valid = bool(diam_sejak and muat.durasi_minimum_detik == 0)
+                di_luar = 0
+                siklus_tidak_lengkap = False
+            elif bongkar is not None:
+                perlu_dicek = True
+            continue
+
+        if tahap == TahapPerjalanan.BERMUATAN:
+            if bongkar is not None:
+                tahap = TahapPerjalanan.BONGKAR
+                area_durasi_min = bongkar.durasi_minimum_detik
+                masuk_area = titik.waktu_gps
+                diam_sejak = titik.waktu_gps if abs(titik.kecepatan) <= AMBANG_DIAM_MPS else None
+                valid = bool(diam_sejak and bongkar.durasi_minimum_detik == 0)
+                di_luar = 0
+            continue
+
+        sedang_muat = tahap == TahapPerjalanan.MUAT
+        di_dalam = muat if sedang_muat else bongkar
+        durasi_min = (
+            di_dalam.durasi_minimum_detik
+            if di_dalam is not None
+            else (area_durasi_min if area_durasi_min is not None else 4)
+        )
+        if di_dalam is not None:
+            di_luar = 0
+            area_durasi_min = di_dalam.durasi_minimum_detik
+            if abs(titik.kecepatan) <= AMBANG_DIAM_MPS:
+                if diam_sejak is None:
+                    diam_sejak = titik.waktu_gps
+                if (titik.waktu_gps - diam_sejak).total_seconds() >= durasi_min:
+                    valid = True
+            else:
+                diam_sejak = None
+            continue
+
+        diam_sejak = None
+        di_luar += 1
+        if di_luar < 2:
+            continue
+
+        if sedang_muat:
+            if valid:
+                tahap = TahapPerjalanan.BERMUATAN
+                siklus_muat = (masuk_area, titik.waktu_gps)
+            else:
+                tahap = TahapPerjalanan.KOSONG
+                siklus_muat = None
+                siklus_tidak_lengkap = False
+        else:
+            if valid and siklus_muat is not None:
+                ritase_sah.append({
+                    "masuk_muat": siklus_muat[0],
+                    "keluar_muat": siklus_muat[1],
+                    "masuk_bongkar": masuk_area,
+                    "keluar_bongkar": titik.waktu_gps,
+                    "data_tidak_lengkap": siklus_tidak_lengkap,
+                })
+                tahap = TahapPerjalanan.KOSONG
+                siklus_muat = None
+                siklus_tidak_lengkap = False
+            else:
+                tahap = TahapPerjalanan.BERMUATAN
+        valid = False
+        di_luar = 0
+        area_durasi_min = None
+
+    state_akhir = {
+        "versi": 1,
+        "tahap": tahap,
+        "area_durasi_min": area_durasi_min,
+        "masuk_area": masuk_area,
+        "diam_sejak": diam_sejak,
+        "valid": valid,
+        "di_luar": di_luar,
+        "siklus_muat": siklus_muat,
+        "siklus_tidak_lengkap": siklus_tidak_lengkap,
+        "perlu_dicek": perlu_dicek,
+        "terakhir_waktu": terakhir_waktu,
+        "ack_seq": ack_seq,
+    }
+    return state_akhir, ritase_sah
+
+
+def evaluasi_ritase_titik(daftar_titik, daftar_area=None):
+    state_akhir, ritase_sah = _proses_titik_inkremental(daftar_titik, daftar_area)
+    return {
+        "tahap": state_akhir["tahap"],
+        "ritase": ritase_sah,
+        "perlu_dicek": state_akhir["perlu_dicek"],
+        "ack_seq": state_akhir["ack_seq"],
+    }
+
+
+def _rekonsiliasi_ritase_penuh(sesi, daftar_ritase):
+    tersimpan = {baris.urutan: baris for baris in sesi.daftar_ritase.all()}
+    kapasitas = sesi.truk.kapasitas
+    baru = []
+
+    for urutan, data in enumerate(daftar_ritase, start=1):
+        lama = tersimpan.get(urutan)
+        if lama is None:
+            baru.append(
+                RitasePerjalanan(
+                    sesi=sesi,
+                    truk=sesi.truk,
+                    urutan=urutan,
+                    masuk_muat=data["masuk_muat"],
+                    keluar_muat=data["keluar_muat"],
+                    masuk_bongkar=data["masuk_bongkar"],
+                    keluar_bongkar=data["keluar_bongkar"],
+                    ton_estimasi=kapasitas,
+                    data_tidak_lengkap=data["data_tidak_lengkap"],
+                )
+            )
+            continue
+
+        berubah = (
+            lama.masuk_muat != data["masuk_muat"]
+            or lama.keluar_muat != data["keluar_muat"]
+            or lama.masuk_bongkar != data["masuk_bongkar"]
+            or lama.keluar_bongkar != data["keluar_bongkar"]
+            or lama.ton_estimasi != kapasitas
+            or lama.data_tidak_lengkap != data["data_tidak_lengkap"]
+        )
+        if berubah:
+            lama.masuk_muat = data["masuk_muat"]
+            lama.keluar_muat = data["keluar_muat"]
+            lama.masuk_bongkar = data["masuk_bongkar"]
+            lama.keluar_bongkar = data["keluar_bongkar"]
+            lama.ton_estimasi = kapasitas
+            lama.data_tidak_lengkap = data["data_tidak_lengkap"]
+            lama.save(
+                update_fields=[
+                    "masuk_muat",
+                    "keluar_muat",
+                    "masuk_bongkar",
+                    "keluar_bongkar",
+                    "ton_estimasi",
+                    "data_tidak_lengkap",
+                ]
+            )
+
+    if baru:
+        RitasePerjalanan.objects.bulk_create(baru)
+    if len(tersimpan) > len(daftar_ritase):
+        sesi.daftar_ritase.filter(urutan__gt=len(daftar_ritase)).delete()
+
+
+def simpan_paket_telemetri(
+    akun, *, kode_sesi, truk_id=None, titik=(), kejadian=(), simulasi=False
+):
+    if simulasi and not getattr(settings, "SOPIR_IZINKAN_SIMULASI", False):
+        return None, "Pelacakan simulasi tidak diproses pada server operasional.", 403
+
+    daftar_area = ambil_area_aktif()
+    with transaction.atomic():
+        sesi = (
+            SesiShift.objects.select_for_update()
+            .select_related("truk", "pengemudi")
+            .filter(kode=kode_sesi, pengemudi_id=akun.pengemudi_id)
+            .first()
+        )
+        if sesi is None:
+            return None, "Sesi shift tidak ditemukan.", 404
+        if sesi.simulasi and not getattr(settings, "SOPIR_IZINKAN_SIMULASI", False):
+            return None, "Pelacakan simulasi tidak diproses pada server operasional.", 403
+        if truk_id is not None and sesi.truk_id != truk_id:
+            return None, "Nomor lambung tidak sesuai dengan sesi shift.", 409
+
+        objek_titik_baru = []
+        if titik:
+            per_seq = {}
+            for item in titik:
+                per_seq.setdefault(item["seq"], item)
+            seq_sudah_ada = set(
+                TitikGps.objects.filter(sesi=sesi, seq__in=list(per_seq.keys()))
+                .order_by()
+                .values_list("seq", flat=True)
+            )
+            objek_titik_baru = [
+                TitikGps(
+                    sesi=sesi,
+                    seq=item["seq"],
+                    waktu_gps=item["t"],
+                    lat=item["lat"],
+                    lon=item["lon"],
+                    akurasi=item["acc"],
+                    kecepatan=item.get("spd", 0.0),
+                    arah=item.get("brg", 0.0),
+                    baterai=item.get("bat"),
+                    sedang_dicas=item.get("chg"),
+                    kualitas_buruk=kualitas_titik_buruk(
+                        item["acc"], item.get("spd", 0.0)
+                    ),
+                )
+                for seq, item in per_seq.items()
+                if seq not in seq_sudah_ada
+            ]
+            if objek_titik_baru:
+                TitikGps.objects.bulk_create(objek_titik_baru)
+
+        ada_gangguan_perangkat = False
+        if kejadian:
+            KejadianPerangkat.objects.bulk_create(
+                [
+                    KejadianPerangkat(
+                        sesi=sesi,
+                        waktu=item["t"],
+                        jenis=item["type"],
+                    )
+                    for item in kejadian
+                ],
+                ignore_conflicts=True,
+            )
+            ada_gangguan_perangkat = any(
+                item["type"]
+                in (
+                    KejadianPerangkat.Jenis.GPS_MATI,
+                    KejadianPerangkat.Jenis.IZIN_DICABUT,
+                )
+                for item in kejadian
+            )
+
+        # Jalur cepat idempoten: paket ulang tanpa titik baru tidak membaca ulang histori.
+        if not objek_titik_baru:
+            if ada_gangguan_perangkat and not sesi.perlu_dicek:
+                sesi.perlu_dicek = True
+                sesi.save(update_fields=["perlu_dicek"])
+            return (
+                {
+                    "session_id": sesi.kode,
+                    "ack_seq": sesi.ack_seq,
+                    "status": sesi.tahap,
+                    "ritase": sesi.ritase,
+                    "perlu_dicek": sesi.perlu_dicek,
+                    **konfigurasi_telemetri(daftar_area),
+                },
+                None,
+                200,
+            )
+
+        objek_titik_baru.sort(key=lambda item: (item.waktu_gps, item.seq))
+        state_tersimpan = (
+            _state_mesin_awal()
+            if sesi.waktu_titik_terakhir is None
+            else _urai_state_mesin(sesi.state_mesin)
+        )
+        bisa_inkremental = state_tersimpan is not None and (
+            sesi.waktu_titik_terakhir is None
+            or objek_titik_baru[0].waktu_gps > sesi.waktu_titik_terakhir
+        )
+
+        if bisa_inkremental:
+            state_akhir, ritase_baru = _proses_titik_inkremental(
+                objek_titik_baru, daftar_area, state_awal=state_tersimpan
+            )
+            urutan_awal = sesi.ritase + 1
+            if ritase_baru:
+                RitasePerjalanan.objects.bulk_create([
+                    RitasePerjalanan(
+                        sesi=sesi,
+                        truk=sesi.truk,
+                        urutan=indeks,
+                        masuk_muat=baris["masuk_muat"],
+                        keluar_muat=baris["keluar_muat"],
+                        masuk_bongkar=baris["masuk_bongkar"],
+                        keluar_bongkar=baris["keluar_bongkar"],
+                        ton_estimasi=sesi.truk.kapasitas,
+                        data_tidak_lengkap=baris["data_tidak_lengkap"],
+                    )
+                    for indeks, baris in enumerate(ritase_baru, start=urutan_awal)
+                ])
+            sesi.tahap = state_akhir["tahap"]
+            sesi.ritase = sesi.ritase + len(ritase_baru)
+            sesi.perlu_dicek = (
+                sesi.perlu_dicek or state_akhir["perlu_dicek"] or ada_gangguan_perangkat
+            )
+            sesi.ack_seq = max(sesi.ack_seq, state_akhir["ack_seq"])
+            sesi.waktu_titik_terakhir = state_akhir["terakhir_waktu"]
+            sesi.state_mesin = _serialisasi_state_mesin(state_akhir)
+            titik_terbaru = objek_titik_baru[-1]
+        else:
+            # Titik datang terlambat (out-of-order) di dalam sesi: hitung ulang kronologis.
+            semua_titik = list(sesi.titik_gps.order_by("waktu_gps", "seq"))
+            state_akhir, semua_ritase = _proses_titik_inkremental(
+                semua_titik, daftar_area, state_awal=None
+            )
+            ada_kejadian_gangguan = ada_gangguan_perangkat or sesi.kejadian.filter(
+                jenis__in=(
+                    KejadianPerangkat.Jenis.GPS_MATI,
+                    KejadianPerangkat.Jenis.IZIN_DICABUT,
+                )
+            ).exists()
+            _rekonsiliasi_ritase_penuh(sesi, semua_ritase)
+            sesi.tahap = state_akhir["tahap"]
+            sesi.ritase = len(semua_ritase)
+            sesi.perlu_dicek = state_akhir["perlu_dicek"] or ada_kejadian_gangguan
+            sesi.ack_seq = state_akhir["ack_seq"]
+            sesi.waktu_titik_terakhir = state_akhir["terakhir_waktu"]
+            sesi.state_mesin = _serialisasi_state_mesin(state_akhir)
+            titik_terbaru = semua_titik[-1] if semua_titik else None
+
+        sesi.save(
+            update_fields=[
+                "tahap",
+                "ritase",
+                "perlu_dicek",
+                "ack_seq",
+                "waktu_titik_terakhir",
+                "state_mesin",
+            ]
+        )
+
+        if not sesi.simulasi:
+            status_truk, _ = StatusTerakhirTruk.objects.select_for_update().get_or_create(
+                truk=sesi.truk,
+                defaults={
+                    "sesi": sesi,
+                    "pengemudi": sesi.pengemudi,
+                    "tahap": sesi.tahap,
+                    "ritase_sesi": sesi.ritase,
+                },
+            )
+            perbarui_posisi = titik_terbaru is not None and (
+                status_truk.waktu_gps is None
+                or titik_terbaru.waktu_gps >= status_truk.waktu_gps
+            )
+            if perbarui_posisi:
+                status_truk.lat = titik_terbaru.lat
+                status_truk.lon = titik_terbaru.lon
+                status_truk.arah = titik_terbaru.arah
+                status_truk.kecepatan = titik_terbaru.kecepatan
+                status_truk.akurasi = titik_terbaru.akurasi
+                status_truk.waktu_gps = titik_terbaru.waktu_gps
+                if titik_terbaru.baterai is not None:
+                    status_truk.baterai = titik_terbaru.baterai
+                if titik_terbaru.sedang_dicas is not None:
+                    status_truk.sedang_dicas = titik_terbaru.sedang_dicas
+            if status_truk.sesi_id in (None, sesi.pk) or perbarui_posisi:
+                status_truk.sesi = sesi
+                status_truk.pengemudi = sesi.pengemudi
+                status_truk.tahap = sesi.tahap
+                status_truk.ritase_sesi = sesi.ritase
+            status_truk.save()
+            transaction.on_commit(siarkan_perubahan_armada)
+
+        balasan = {
+            "session_id": sesi.kode,
+            "ack_seq": sesi.ack_seq,
+            "status": sesi.tahap,
+            "ritase": sesi.ritase,
+            "perlu_dicek": sesi.perlu_dicek,
+            **konfigurasi_telemetri(daftar_area),
+        }
+        return balasan, None, 200
+
+
+def sidik_jari_monitoring_armada(ekspeditur=None):
+    tutup_sesi_kedaluwarsa()
+    status_qs = StatusTerakhirTruk.objects.all()
+    shift_qs = SesiShift.objects.filter(simulasi=False)
+    if ekspeditur is not None:
+        status_qs = status_qs.filter(truk__ekspeditur=ekspeditur)
+        shift_qs = shift_qs.filter(ekspeditur=ekspeditur)
+    terbaru = status_qs.aggregate(maks=Max("waktu_terima"))["maks"]
+    selesai_terbaru = shift_qs.aggregate(maks=Max("selesai"))["maks"]
+    aktif_jml = shift_qs.filter(selesai__isnull=True).count()
+    ts_terima = int(terbaru.timestamp() * 1_000_000) if terbaru is not None else 0
+    ts_selesai = int(selesai_terbaru.timestamp() * 1_000_000) if selesai_terbaru is not None else 0
+    return (ts_terima, ts_selesai, aktif_jml)
+
+
+def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
+    sekarang = timezone.now()
+    tutup_sesi_kedaluwarsa(sekarang)
+
+    vendor_qs = Ekspeditur.objects.filter(aktif=True).order_by("pk")
+    unit_qs = (
+        Truk.objects.filter(aktif=True, ekspeditur__aktif=True)
+        .select_related("ekspeditur", "status_terakhir__pengemudi", "status_terakhir__sesi")
+        .order_by("ekspeditur_id", "nomor")
+    )
+    if ekspeditur is not None:
+        vendor_qs = vendor_qs.filter(pk=ekspeditur.pk)
+        unit_qs = unit_qs.filter(ekspeditur=ekspeditur)
+
+    daftar_vendor = list(vendor_qs.values_list("kode", "nama", "nama_singkat", "warna"))
+    daftar_unit = list(unit_qs)
+    hari_ini = timezone.localdate(sekarang).isoformat()
+    sesi_aktif_per_truk = {
+        sesi.truk_id: sesi
+        for sesi in SesiShift.objects.filter(
+            simulasi=False,
+            selesai__isnull=True,
+            truk_id__in=[u.pk for u in daftar_unit],
+        ).select_related("pengemudi")
+    }
+
+    daftar_area = None
+    if sertakan_geometri:
+        area_aktif = ambil_area_aktif()
+        daftar_area = [
+            {
+                "nama": f"{'Muat' if item.jenis == AreaOperasi.Jenis.MUAT else 'Bongkar'} · {item.nama}",
+                "jenis": item.jenis,
+                "posisi": (item.lat_pin, item.lon_pin),
+                "poligon": item.poligon,
+            }
+            for item in area_aktif
+            if item.jenis in (AreaOperasi.Jenis.MUAT, AreaOperasi.Jenis.BONGKAR)
+        ] or AREA
+
+    daftar_truk = []
+    total_per_vendor = {}
+    aktif_per_vendor = {}
+    for unit in daftar_unit:
+        kode_vendor = unit.ekspeditur.kode
+        sesi_aktif = sesi_aktif_per_truk.get(unit.pk)
+        sedang_aktif = sesi_aktif is not None
+        total_per_vendor[kode_vendor] = total_per_vendor.get(kode_vendor, 0) + 1
+        if sedang_aktif:
+            aktif_per_vendor[kode_vendor] = aktif_per_vendor.get(kode_vendor, 0) + 1
+
+        st = getattr(unit, "status_terakhir", None)
+        if st is not None and st.sesi is not None and st.sesi.simulasi:
+            st = None
+
+        if sedang_aktif:
+            sesi_acuan = sesi_aktif
+            punya_posisi = (
+                st is not None
+                and st.sesi_id == sesi_aktif.pk
+                and st.waktu_gps is not None
+                and st.lat is not None
+                and st.lon is not None
+            )
+        else:
+            sesi_acuan = (
+                st.sesi
+                if st is not None and st.sesi is not None and not st.sesi.simulasi
+                else None
+            )
+            punya_posisi = (
+                st is not None
+                and st.waktu_gps is not None
+                and st.lat is not None
+                and st.lon is not None
+            )
+
+        nama_sopir = (
+            sesi_acuan.pengemudi.nama
+            if sesi_acuan is not None and sesi_acuan.pengemudi_id
+            else (st.pengemudi.nama if st is not None and st.pengemudi else None)
+        )
+        mulai_iso = localtime(sesi_acuan.mulai).isoformat() if sesi_acuan is not None else None
+        selesai_iso = (
+            localtime(sesi_acuan.selesai).isoformat()
+            if sesi_acuan is not None and sesi_acuan.selesai is not None
+            else None
+        )
+
+        if not punya_posisi:
+            item_truk = {
+                "nomor": unit.nomor,
+                "ekspeditur": kode_vendor,
+                "posisi": None,
+                "pengemudi": nama_sopir,
+                "sesiAktif": sedang_aktif,
+                "mulaiSesi": mulai_iso,
+                "selesaiSesi": selesai_iso,
+                "ritase": sesi_acuan.ritase if sesi_acuan is not None else None,
+                "nyata": True,
+            }
+        else:
+            item_truk = {
+                "nomor": unit.nomor,
+                "ekspeditur": kode_vendor,
+                "tahap": st.tahap,
+                "posisi": [st.lat, st.lon],
+                "arah": st.arah,
+                "ritase": st.ritase_sesi,
+                "baterai": st.baterai,
+                "terakhir": localtime(st.waktu_gps).isoformat(),
+                "pengemudi": nama_sopir,
+                "sesiAktif": sedang_aktif,
+                "mulaiSesi": mulai_iso,
+                "selesaiSesi": selesai_iso,
+                "nyata": True,
+            }
+        daftar_truk.append(item_truk)
+
+    hasil = {
+        "mode": "operasional",
+        "waktu": localtime(sekarang).isoformat(),
+        "hariIni": hari_ini,
+        "cakupanVendor": ekspeditur is not None,
+        "ekspeditur": [
+            {
+                "id": kode,
+                "nama": nama,
+                "singkat": singkat,
+                "warna": warna,
+                "aktif": aktif_per_vendor.get(kode, 0),
+                "total": total_per_vendor.get(kode, 0),
+            }
+            for kode, nama, singkat, warna in daftar_vendor
+        ],
+        "truk": daftar_truk,
+    }
+    if sertakan_geometri:
+        hasil["rute"] = RUTE
+        hasil["cabangRute"] = CABANG_RUTE
+        hasil["area"] = daftar_area
+    return hasil
+
+
+def ringkasan_sesi_shift(sesi):
+    mulai = localtime(sesi.mulai)
+    selesai = localtime(sesi.selesai)
+    jam, menit = divmod(max(0, (selesai - mulai) // timedelta(minutes=1)), 60)
+    kapasitas = float(sesi.truk.kapasitas) if sesi.truk.kapasitas is not None else 30.0
+    return {
+        "kode": sesi.kode,
+        "pengemudi": sesi.pengemudi.nama,
+        "nomor": sesi.truk.nomor,
+        "mulai": mulai,
+        "selesai": selesai,
+        "lintas_hari": selesai.date() != mulai.date(),
+        "durasi": f"{jam} j {menit:02d} m",
+        "ritase": sesi.ritase,
+        "estimasi_muatan": round(sesi.ritase * kapasitas),
+    }
+
+
+def jejak_gps_sesi(sesi):
+    segmen = []
+    waktu_sebelumnya = None
+    ada_titik = False
+    titik = sesi.titik_gps.values_list("lat", "lon", "waktu_gps", "kualitas_buruk")
+    for lat, lon, waktu, kualitas_buruk in titik.iterator():
+        ada_titik = True
+        if kualitas_buruk:
+            continue
+        if waktu_sebelumnya is None or waktu - waktu_sebelumnya > timedelta(
+            seconds=JEDA_DATA_TIDAK_LENGKAP_DETIK
+        ):
+            segmen.append([])
+        segmen[-1].append([lat, lon])
+        waktu_sebelumnya = waktu
+
+    return {"segmen": segmen, "ada_titik": ada_titik, "jumlah_jeda": max(0, len(segmen) - 1)}
+
+
+def sesi_shift_harian(tanggal, kode_ekspeditur=None, cari="", nama_ekspeditur=None):
+    tutup_sesi_kedaluwarsa()
+    zona = timezone.get_current_timezone()
+    awal = datetime.combine(tanggal, time.min, tzinfo=zona)
+    akhir = awal + timedelta(days=1)
+    qs = (
+        SesiShift.objects.filter(
+            simulasi=False, mulai__gte=awal, mulai__lt=akhir, selesai__isnull=False
+        )
+        .select_related("pengemudi", "ekspeditur", "truk")
+        .order_by("-mulai", "-pk")
+    )
+    if kode_ekspeditur is not None:
+        qs = qs.filter(ekspeditur__kode=kode_ekspeditur)
+
+    kata = cari.casefold()
+    peta_nama = nama_ekspeditur or {}
+    hasil = []
+    for sesi in qs:
+        nama_sopir = sesi.pengemudi.nama
+        nomor = sesi.truk.nomor
+        if kata and kata not in nama_sopir.casefold() and kata not in nomor.casefold():
+            continue
+        kode = sesi.ekspeditur.kode
+        ringkasan = ringkasan_sesi_shift(sesi)
+        ringkasan["ekspeditur"] = (
+            peta_nama.get(kode)
+            or sesi.ekspeditur.nama_singkat
+            or EKSPEDITUR.get(kode, ("", kode))[1]
+        )
+        hasil.append(ringkasan)
+    return hasil

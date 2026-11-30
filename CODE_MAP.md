@@ -5,19 +5,20 @@ Dokumen ini memetakan kode dashboard admin dan aplikasi supir. Untuk perintah ke
 ## Gambaran aliran data
 
 ```text
-Dashboard admin
-Browser → URL Django → sesi/izin → view → template HTML
-                                  ├─ SQLite: akun, ekspeditur, truk, pengemudi
-                                  └─ data_contoh.py: posisi simulasi, rute, angka laporan
-        HTML halaman Monitoring → JSON data-armada → React → Leaflet
+Dashboard admin & vendor
+Browser → URL Django → sesi/izin (Admin semua Ekspeditur / Vendor satu Ekspeditur)
+        ├─ SQLite: akun, ekspeditur, truk, pengemudi, penugasan, area, sesi_shift, titik_gps, ritase
+        └─ telemetri.py: status armada operasional murni + pemrosesan ritase inkremental
+        HTML Monitoring + GET /monitoring/armada/ (polling 30 dtk) → React → Leaflet
 
 Aplikasi supir
-Widget Flutter → AppScope / AppState → TrackingService
-                                     └─ FakeTrackingService → snapshot & ringkasan
-                                                             └─ MesinRitase
+Widget Flutter → AppScope / AppState → AkunSopirApi (/api/v1/driver/*)
+                                     ├─ Android: NativeTrackingService → Kotlin LayananPelacakan + SQLite v2 + KeyStore
+                                     ├─ Web/iOS operasional: PelacakanTidakTersediaService (login & penugasan saja)
+                                     └─ AUTH_DEMO=true: FakeTrackingService (simulasi lokal)
 ```
 
-Keduanya memakai rute demo yang sama, tetapi belum bertukar data. Permintaan jaringan untuk peta dasar berasal dari masing-masing klien.
+Aplikasi sopir dan dashboard kini bertukar data akun, penugasan nomor lambung, sesi shift, posisi armada, dan ritase melalui API Django. Permintaan jaringan untuk peta dasar berasal dari masing-masing klien.
 
 ## Dashboard admin
 
@@ -27,9 +28,10 @@ Keduanya memakai rute demo yang sama, tetapi belum bertukar data. Permintaan jar
 | Login dan logout | [monitoring/urls.py](monitoring/urls.py), [monitoring/forms.py](monitoring/forms.py), [masuk.html](monitoring/templates/monitoring/masuk.html) | `/masuk/` memakai `LoginView` dan `MasukForm`; sukses kembali ke tujuan valid atau ke Monitoring. `/keluar/` memakai `LogoutView` via POST. Form akun web menggunakan data dan sesi Django. |
 | Profil dan sandi | [monitoring/views.py](monitoring/views.py), [profil.html](monitoring/templates/monitoring/profil.html), [sandi.html](monitoring/templates/monitoring/sandi.html) | `/profil/` mengubah nama serta email pengguna yang sedang login; `/profil/ganti-sandi/` memakai mekanisme ganti sandi Django. |
 | Tampilan daftar Data Master | [monitoring/panel.py](monitoring/panel.py), [change_list.html](templates/admin/change_list.html), [panel_hero.html](monitoring/templates/monitoring/partials/panel_hero.html), bagian "Panel pengelolaan" di [admin.css](monitoring/static/monitoring/admin.css) | `PanelAdminMixin` menambah kartu ringkasan, tab penyaring dengan jumlah, dan kolom aksi ke Ekspeditur, Truk, Pengemudi, User, dan Grup. Kartu judul yang sama tampil di halaman daftar dan formulir. Parameter tab memakai nama filter bawaan admin, jadi harus ada di `list_filter`. |
-| Data Master | [monitoring/models.py](monitoring/models.py), [monitoring/admin.py](monitoring/admin.py), [templates/admin/base.html](templates/admin/base.html) | `Ekspeditur` menyimpan kode, warna, dan status aktif. `Truk` dan `Pengemudi` terkait ke ekspeditur. Relasi ekspeditur dilindungi dari penghapusan jika masih dirujuk. Pengemudi belum terhubung ke akun login Flutter. |
-| User Panel | [monitoring/admin.py](monitoring/admin.py), [templatetags/navigasi.py](monitoring/templatetags/navigasi.py) | Di bawah Data Master; pengelolaan User dan Group memakai kelas admin yang membatasi akses ke superuser. Master lain memakai izin Django. Nama model internal `Ekspeditur` dipakai untuk rute admin. |
-| Skema dan seed | [monitoring/migrations/](monitoring/migrations/), [isi_master_contoh.py](monitoring/management/commands/isi_master_contoh.py) | Migrasi `0001` membuat model. `0002` dan `0003` mencatat perubahan istilah tampilan. Perintah seed menyiapkan ekspeditur dan truk contoh, bukan sumber telemetri atau laporan produksi. |
+| Data Master & Akses | [monitoring/models.py](monitoring/models.py), [monitoring/akun.py](monitoring/akun.py), [monitoring/admin.py](monitoring/admin.py), [views.py](monitoring/views.py) | `Ekspeditur`, `AksesVendor`, `Truk`, `Pengemudi`, `PenugasanTruk`, dan `AreaOperasi`. Admin mengelola seluruh Ekspeditur; Vendor mengelola pengemudi & nomor lambung milik Ekspediturnya. |
+| API Sopir & Telemetri | [config/urls_sopir.py](config/urls_sopir.py), [monitoring/akun_sopir.py](monitoring/akun_sopir.py), [monitoring/api_sopir.py](monitoring/api_sopir.py), [monitoring/telemetri.py](monitoring/telemetri.py) | Endpoint `/api/v1/driver/{login,session,consent,trucks,selected-truck,shifts/start,shifts/stop,logout}/` dan `POST /api/v1/tracks/`. Menyimpan `SesiShift`, `TitikGps`, `KejadianPerangkat`, `RitasePerjalanan`, serta `StatusTerakhirTruk`. |
+| User Panel | [monitoring/admin.py](monitoring/admin.py), [templatetags/navigasi.py](monitoring/templatetags/navigasi.py) | Di bawah Data Master; pengelolaan User dan Group dibatasi untuk superuser (Admin). |
+| Skema, seed, & tes | [monitoring/migrations/](monitoring/migrations/), [isi_master_contoh.py](monitoring/management/commands/isi_master_contoh.py), [isi_akun_contoh.py](monitoring/management/commands/isi_akun_contoh.py), [tests.py](monitoring/tests.py), [tests_auth.py](monitoring/tests_auth.py), [tests_telemetri.py](monitoring/tests_telemetri.py) | Migrasi `0001`–`0007` mencakup data master, peran vendor, autentikasi sopir, sesi shift, dan telemetri GPS. |
 | Kerangka halaman | [base.html](monitoring/templates/monitoring/base.html), [topbar.html](monitoring/templates/monitoring/partials/topbar.html), [sidebar.html](monitoring/templates/monitoring/partials/sidebar.html) | Header dan sidebar dipakai bersama halaman web dan admin. `navigasi.js` menangani panel menu HP, penutupan dari luar, dan pilihan buka/tutup di desktop. |
 | Gaya dan ikon | [dashboard.css](monitoring/static/monitoring/dashboard.css), [admin.css](monitoring/static/monitoring/admin.css), [aset.py](monitoring/templatetags/aset.py) | Tema merah dan konten putih; foto login `login-tonasa.avif` berasal dari `start-bg.avif`. Ikon merek `tracker-icon.png` dibedakan dari favicon, logo SIG/Semen Tonasa, dan SVG truk. `aset_versi` memasukkan versi aset berdasarkan waktu modifikasi. |
 
@@ -46,10 +48,10 @@ Keduanya memakai rute demo yang sama, tetapi belum bertukar data. Permintaan jar
 | --- | --- |
 | Judul, waktu, tabel ringkas | [laporan.html](monitoring/templates/monitoring/laporan.html) dan `laporan()` di [views.py](monitoring/views.py) |
 | Grafik batang vertikal, garis ritase, dan grafik total | [grafik_laporan.py](monitoring/grafik_laporan.py), [grafik_armada.html](monitoring/templates/monitoring/partials/grafik_armada.html), [batang_laporan.html](monitoring/templates/monitoring/partials/batang_laporan.html) |
-| Kalender dan tabel harian `?tanggal=YYYY-MM-DD` | [riwayat_laporan.py](monitoring/riwayat_laporan.py), [riwayat_armada.html](monitoring/templates/monitoring/partials/riwayat_armada.html), [baris_laporan_harian.html](monitoring/templates/monitoring/partials/baris_laporan_harian.html) |
-| Fixture dan target | [data_contoh.py](monitoring/data_contoh.py): `LAPORAN`, `LAPORAN_HARIAN`, `TARGET_RITASE_CONTOH`, dan `WAKTU_CONTOH` |
+| Kalender, input Vendor, dan tabel harian `?tanggal=YYYY-MM-DD` | [buat_laporan.html](monitoring/templates/monitoring/buat_laporan.html), [riwayat_laporan.py](monitoring/riwayat_laporan.py), [riwayat_armada.html](monitoring/templates/monitoring/partials/riwayat_armada.html), [baris_laporan_harian.html](monitoring/templates/monitoring/partials/baris_laporan_harian.html) |
+| Model laporan & fixture awal | `LaporanHarianEkspeditur` di [models.py](monitoring/models.py) serta fallback awal di [data_contoh.py](monitoring/data_contoh.py) (`LAPORAN`, `LAPORAN_HARIAN`, `TARGET_RITASE_CONTOH`, `WAKTU_CONTOH`) |
 
-Grafik dan tabel ringkas memakai cuplikan 17 November 2026 pukul 13.00 WITA. Kalender hanya mengubah tabel harian. Tabel harian menampilkan satu baris per ekspeditur dan total; rata-rata ritase = ritase ÷ unit operasi, muatan per ritase = volume ÷ ritase, dan capaian = realisasi ÷ target. Nilai yang tidak dapat dihitung tampil sebagai **—**.
+Input harian Vendor disimpan permanen ke `LaporanHarianEkspeditur` per `(ekspeditur, tanggal WITA)` dan langsung memperbarui grafik maupun tabel harian untuk Vendor serta Admin, berdampingan dengan kolom pembanding ritase otomatis dari `SesiShift` (tanpa menimpa ritase GPS). Bila database laporan masih kosong, halaman menampilkan fallback contoh November 2026.
 
 ## Aplikasi supir
 

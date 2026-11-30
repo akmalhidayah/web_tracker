@@ -1,18 +1,21 @@
-from io import StringIO
+from base64 import b64decode, b64encode
+from io import BytesIO, StringIO
 from datetime import timedelta
 from unittest.mock import patch
 from uuid import uuid4
 
+from PIL import Image
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import check_password
 from django.core.cache import cache
 from django.core.management import call_command
+from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
 from .akun_sopir import atur_pin, simpan_penugasan
-from .models import AkunSopir, Ekspeditur, Pengemudi, PenugasanTruk, SesiLoginSopir, Truk
+from .models import AksesVendor, AkunSopir, Ekspeditur, Pengemudi, PenugasanTruk, SesiLoginSopir, Truk
 
 
 @override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
@@ -40,9 +43,9 @@ class AutentikasiSopirTests(TestCase):
     def armada(self, token):
         return self.client.get(reverse("api_truk_sopir"), HTTP_AUTHORIZATION=f"Bearer {token}")
 
-    def kirim_api(self, nama, token, **data):
+    def kirim_api(self, rute, token, **data):
         return self.client.post(
-            reverse(nama), data, content_type="application/json",
+            reverse(rute), data, content_type="application/json",
             HTTP_AUTHORIZATION=f"Bearer {token}",
         )
 
@@ -115,6 +118,110 @@ class AutentikasiSopirTests(TestCase):
     def test_sesi_web_tidak_memberi_akses_ke_api_sopir(self):
         self.client.force_login(self.admin)
         self.assertEqual(self.client.get(reverse("api_truk_sopir")).status_code, 401)
+        self.assertEqual(self.client.get(reverse("api_profil_sopir")).status_code, 401)
+
+    def test_simpan_profil_dan_foto_tanpa_mengubah_penugasan(self):
+        token = self.masuk().json()["token"]
+        self.kirim_api("api_pilih_truk_sopir", token, truk_id=self.truk.pk)
+        data = {
+            "nama": "Nama Pilihan", "email": "sopir@example.com", "nomor_hp": "081234567890",
+            "ekspeditur": self.lain.pk, "truk_terpilih_id": self.truk_lain.pk,
+        }
+        gagal = self.kirim_api("api_profil_sopir", token, **data, foto_profil="bm9uLWltYWdl")
+        self.assertEqual(gagal.status_code, 400)
+        self.sopir.refresh_from_db()
+        self.assertEqual(self.sopir.nama, "Sopir Uji")
+
+        foto = BytesIO()
+        Image.new("RGB", (512, 384)).save(foto, "PNG")
+        respons = self.kirim_api(
+            "api_profil_sopir", token, **data, foto_profil=b64encode(foto.getvalue()).decode("ascii"),
+        )
+        self.assertEqual(respons.status_code, 200)
+        profil = self.kirim_api("api_sesi_sopir", token).json()
+        self.assertEqual(profil["pengemudi"]["nama"], "Nama Pilihan")
+        self.assertEqual(profil["pengemudi"]["email"], "sopir@example.com")
+        self.assertEqual(profil["ekspeditur"]["id"], self.vendor.pk)
+        self.assertEqual(profil["truk_terpilih_id"], self.truk.pk)
+        with Image.open(BytesIO(b64decode(profil["pengemudi"]["foto_profil"]))) as hasil:
+            self.assertEqual(hasil.format, "JPEG")
+            self.assertEqual(hasil.size, (256, 192))
+
+    def test_perubahan_nomor_login_dan_pin_memerlukan_pin_saat_ini(self):
+        lain = Pengemudi.objects.create(nama="Akun Lain", ekspeditur=self.vendor)
+        atur_pin(lain, "+6281234567899", "892345")
+        token = self.masuk().json()["token"]
+        data = {"nama": self.sopir.nama, "email": "", "nomor_hp": "081234567899"}
+        self.assertEqual(self.kirim_api("api_profil_sopir", token, **data).status_code, 400)
+        self.assertEqual(self.kirim_api("api_profil_sopir", token, **data, pin_lama="999999").status_code, 400)
+        self.assertEqual(self.kirim_api("api_profil_sopir", token, **data, pin_lama="023456").status_code, 409)
+        self.sopir.refresh_from_db()
+        self.akun.refresh_from_db()
+        self.assertEqual(self.sopir.nomor_hp, "+6281234567890")
+        self.assertEqual(self.akun.nomor_hp, self.sopir.nomor_hp)
+
+        data["nomor_hp"] = "081234567898"
+        self.assertEqual(self.kirim_api("api_profil_sopir", token, **data, pin_lama="023456").status_code, 200)
+        self.assertEqual(self.kirim_api(
+            "api_ubah_pin_sopir", token, pin_lama="999999", pin_baru="654321",
+        ).status_code, 400)
+        self.assertEqual(self.kirim_api(
+            "api_ubah_pin_sopir", token, pin_lama="023456", pin_baru="654321",
+        ).status_code, 204)
+        self.assertEqual(self.kirim_api("api_sesi_sopir", token).status_code, 200)
+        self.akun.refresh_from_db()
+        self.assertEqual(self.akun.nomor_hp, "+6281234567898")
+        self.assertTrue(check_password("654321", self.akun.pin_hash))
+        self.assertEqual(self.masuk().status_code, 401)
+        self.assertEqual(self.client.post(reverse("api_masuk_sopir"), {
+            "nomor_hp": "081234567898", "pin": "654321", "instalasi": str(uuid4()),
+        }, content_type="application/json").status_code, 200)
+
+    def test_profil_web_admin_dan_vendor_dibaca_api_sopir(self):
+        token = self.masuk().json()["token"]
+        vendor = get_user_model().objects.create_user("vendor-profil")
+        AksesVendor.objects.create(pengguna=vendor, ekspeditur=self.vendor)
+        alamat_admin = reverse("admin:monitoring_pengemudi_change", args=[self.sopir.pk])
+        alamat_vendor = reverse("monitoring:master_pengemudi_ubah", args=[self.sopir.pk])
+        data = {
+            "nama": self.sopir.nama, "ekspeditur": self.vendor.pk, "aktif": "on",
+            "nomor_hp": self.sopir.nomor_hp, "truk_ditugaskan": [self.truk.pk, self.truk2.pk],
+        }
+
+        for pengguna, alamat, email, warna in (
+            (self.admin, alamat_admin, "admin-edit@example.com", "red"),
+            (vendor, alamat_vendor, "vendor-edit@example.com", "blue"),
+        ):
+            with self.subTest(pengguna=pengguna.username):
+                self.client.force_login(pengguna)
+                respons = self.client.get(alamat)
+                self.assertContains(respons, 'enctype="multipart/form-data"')
+                self.assertContains(respons, 'name="email"')
+                self.assertContains(respons, 'name="foto_baru"')
+                foto = BytesIO()
+                Image.new("RGB", (512, 384), warna).save(foto, "PNG")
+                unggahan = SimpleUploadedFile("profil.png", foto.getvalue(), "image/png")
+                self.assertEqual(self.client.post(alamat, {
+                    **data, "email": email, "foto_baru": unggahan,
+                }).status_code, 302)
+
+                profil = self.kirim_api("api_sesi_sopir", token).json()["pengemudi"]
+                self.assertEqual(profil["email"], email)
+                with Image.open(BytesIO(b64decode(profil["foto_profil"]))) as hasil:
+                    self.assertEqual(hasil.format, "JPEG")
+                    self.assertEqual(hasil.size, (256, 192))
+                respons = self.client.get(alamat)
+                self.assertContains(respons, f'data:image/jpeg;base64,{profil["foto_profil"]}')
+                self.assertContains(respons, email)
+
+                unggahan_rusak = SimpleUploadedFile("rusak.png", b"bukan foto", "image/png")
+                self.assertContains(self.client.post(alamat, {
+                    **data, "email": "gagal@example.com", "foto_baru": unggahan_rusak,
+                }), "Pilih foto JPEG, PNG, atau WebP")
+                self.assertEqual(self.kirim_api("api_sesi_sopir", token).json()["pengemudi"], profil)
+
+                self.assertEqual(self.client.post(alamat, {**data, "email": email}).status_code, 302)
+                self.assertEqual(self.kirim_api("api_sesi_sopir", token).json()["pengemudi"], profil)
 
     @override_settings(ROOT_URLCONF="config.urls_sopir")
     def test_server_uji_di_wifi_hanya_menerima_api_sopir(self):

@@ -1,3 +1,5 @@
+from base64 import b64encode
+
 from django import forms
 from django.contrib.admin.widgets import FilteredSelectMultiple
 from django.contrib.auth import get_user_model
@@ -7,6 +9,7 @@ from django.utils import timezone
 
 from .akun import ekspeditur_akun
 from .akun_sopir import nomor_hp_login, truk_untuk_sopir
+from .foto_profil import BATAS_FOTO_PROFIL, PESAN_FOTO_PROFIL, normalisasi_foto_profil
 from .models import AkunSopir, Ekspeditur, Pengemudi, Truk
 
 
@@ -28,6 +31,12 @@ class AksesPenggunaForm(forms.Form):
         if akses:
             self.initial.setdefault("ekspeditur", akses.ekspeditur_id)
 
+    def clean_email(self):
+        email = (self.cleaned_data.get("email") or "").strip()
+        if email and get_user_model().objects.filter(email__iexact=email).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError("Alamat email ini sudah digunakan akun dashboard lain.")
+        return email
+
     def clean(self):
         data = super().clean()
         if data.get("peran") == self.VENDOR and not data.get("ekspeditur") and "ekspeditur" not in self.errors:
@@ -48,7 +57,24 @@ class PilihanNomorLambung(forms.ModelMultipleChoiceField):
         return f"{truk.nomor} · {truk.ekspeditur.nama_singkat}"
 
 
+class InputFotoProfil(forms.FileInput):
+    template_name = "monitoring/partials/input_foto_profil.html"
+    foto = b""
+
+    def get_context(self, name, value, attrs):
+        context = super().get_context(name, value, attrs)
+        if self.foto:
+            context["foto_base64"] = b64encode(self.foto).decode("ascii")
+        return context
+
+
 class PengemudiForm(forms.ModelForm):
+    foto_baru = forms.FileField(
+        label="Foto profil",
+        required=False,
+        widget=InputFotoProfil(attrs={"accept": "image/jpeg,image/png,image/webp"}),
+        help_text="JPEG, PNG, atau WebP, maksimal 1 MB.",
+    )
     pin_baru = forms.RegexField(
         r"\A[0-9]{6}\Z", label="PIN baru", required=False, min_length=6, max_length=6,
         widget=forms.PasswordInput(attrs={"inputmode": "numeric", "autocomplete": "new-password"}),
@@ -64,12 +90,36 @@ class PengemudiForm(forms.ModelForm):
 
     class Meta:
         model = Pengemudi
-        fields = ("nama", "ekspeditur", "nomor_hp", "aktif")
+        fields = ("foto_baru", "nama", "email", "ekspeditur", "nomor_hp", "aktif")
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         if self.instance.pk:
+            self.fields["foto_baru"].widget.foto = self.instance.foto_profil
             self.initial.setdefault("truk_ditugaskan", truk_untuk_sopir(self.instance).values_list("pk", flat=True))
+
+    def clean_email(self):
+        email = (self.cleaned_data.get("email") or "").strip()
+        if email and Pengemudi.objects.filter(email__iexact=email).exclude(pk=self.instance.pk).exists():
+            raise forms.ValidationError("Alamat email ini sudah digunakan pengemudi lain.")
+        return email
+
+    def clean_foto_baru(self):
+        foto = self.cleaned_data["foto_baru"]
+        if foto is None:
+            return None
+        if foto.size > BATAS_FOTO_PROFIL:
+            raise forms.ValidationError(PESAN_FOTO_PROFIL)
+        try:
+            return normalisasi_foto_profil(foto.read())
+        except ValueError as error:
+            raise forms.ValidationError(str(error)) from error
+
+    def save(self, commit=True):
+        foto = self.cleaned_data.get("foto_baru")
+        if foto is not None:
+            self.instance.foto_profil = foto
+        return super().save(commit=commit)
 
     def clean(self):
         data = super().clean()
@@ -105,7 +155,7 @@ class PengemudiVendorForm(PengemudiForm):
     )
 
     class Meta(PengemudiForm.Meta):
-        fields = ("nama", "nomor_hp", "pin_baru", "aktif", "truk_ditugaskan")
+        fields = ("foto_baru", "nama", "email", "nomor_hp", "pin_baru", "aktif", "truk_ditugaskan")
         widgets = {"nomor_hp": forms.TextInput(attrs={"inputmode": "tel", "autocomplete": "tel"})}
 
     def __init__(self, *args, **kwargs):

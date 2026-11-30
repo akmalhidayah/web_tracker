@@ -7,6 +7,12 @@
   const layarKecil = window.matchMedia('(max-width: 870px)');
   const kunci = 'tracker-tonasa.sidebar-desktop';
   const profil = document.querySelector('.profile-menu');
+  const notif = document.querySelector('.notif-menu');
+  const kunciNotif = `tracker-tonasa.notif-dibaca.${notif?.dataset.notifUser || 'umum'}`;
+  const lencanaNotif = notif?.querySelector('.notif-badge');
+  const daftarNotif = notif?.querySelector('.notif-list');
+  const kosongNotif = notif?.querySelector('.notif-empty');
+  const tombolBacaNotif = notif?.querySelector('.notif-mark-read');
   const header = tombol.closest('.topbar');
   const latar = document.createElement('div');
   latar.className = 'sidebar-backdrop';
@@ -67,17 +73,166 @@
     }
     if (terbuka) {
       if (profil && layarKecil.matches) profil.open = false;
+      if (notif && layarKecil.matches) notif.open = false;
       if (event.detail === 0) sidebar.querySelector('nav a')?.focus({ preventScroll: true });
     }
   });
 
+  function ambilSetDibaca() {
+    try {
+      const mentah = localStorage.getItem(kunciNotif);
+      const daftar = mentah ? JSON.parse(mentah) : [];
+      return new Set(Array.isArray(daftar) ? daftar : []);
+    } catch {
+      return new Set();
+    }
+  }
+
+  function simpanSetDibaca(setIds) {
+    try {
+      const batas = Array.from(setIds).slice(-120);
+      localStorage.setItem(kunciNotif, JSON.stringify(batas));
+    } catch {
+      // Status tetap aktif di memori halaman.
+    }
+  }
+
+  const sudahDibaca = ambilSetDibaca();
+
+  function segarkanLencanaNotif() {
+    if (!notif || !daftarNotif) return;
+    const semuaItem = Array.from(daftarNotif.querySelectorAll('.notif-item[data-notif-id]'));
+    let belumDibaca = 0;
+    for (const el of semuaItem) {
+      const baru = !sudahDibaca.has(el.dataset.notifId);
+      el.classList.toggle('is-unread', baru);
+      if (baru) belumDibaca += 1;
+    }
+    const adaItem = semuaItem.length > 0;
+    daftarNotif.hidden = !adaItem;
+    if (kosongNotif) kosongNotif.hidden = adaItem;
+    if (lencanaNotif) {
+      lencanaNotif.hidden = belumDibaca === 0;
+      lencanaNotif.textContent = belumDibaca > 9 ? '9+' : String(belumDibaca);
+    }
+    if (tombolBacaNotif) {
+      tombolBacaNotif.hidden = !adaItem;
+      tombolBacaNotif.disabled = belumDibaca === 0;
+      tombolBacaNotif.textContent = belumDibaca === 0 ? 'Sudah dibaca' : 'Tandai dibaca';
+    }
+  }
+
+  function renderDaftarNotif(items) {
+    if (!daftarNotif) return;
+    daftarNotif.replaceChildren(
+      ...items.map((item) => {
+        const li = document.createElement('li');
+        li.className = 'notif-item';
+        li.dataset.notifId = item.id;
+
+        const tautan = document.createElement('a');
+        tautan.className = 'notif-link';
+        tautan.href = item.url;
+
+        const jenisValid = item.jenis === 'laporan' || item.jenis === 'pengingat' ? item.jenis : 'mulai';
+        const titik = document.createElement('span');
+        titik.className = `notif-bullet notif-bullet-${jenisValid}`;
+        titik.setAttribute('aria-hidden', 'true');
+
+        const isi = document.createElement('span');
+        isi.className = 'notif-body';
+        const judul = document.createElement('strong');
+        judul.textContent = item.judul;
+        const pesan = document.createElement('span');
+        pesan.className = 'notif-message';
+        pesan.textContent = item.pesan;
+        const waktu = document.createElement('small');
+        waktu.textContent = item.waktu;
+        isi.append(judul, pesan, waktu);
+
+        tautan.append(titik, isi);
+        li.append(tautan);
+        return li;
+      }),
+    );
+    segarkanLencanaNotif();
+  }
+
+  segarkanLencanaNotif();
+
+  daftarNotif?.addEventListener('click', (event) => {
+    const baris = event.target.closest('.notif-item[data-notif-id]');
+    if (!baris) return;
+    sudahDibaca.add(baris.dataset.notifId);
+    simpanSetDibaca(sudahDibaca);
+    segarkanLencanaNotif();
+  });
+
+  tombolBacaNotif?.addEventListener('click', () => {
+    if (!daftarNotif) return;
+    daftarNotif.querySelectorAll('.notif-item[data-notif-id]').forEach((el) => {
+      sudahDibaca.add(el.dataset.notifId);
+    });
+    simpanSetDibaca(sudahDibaca);
+    segarkanLencanaNotif();
+  });
+
+  if (notif?.dataset.notifUrl) {
+    const urlNotif = notif.dataset.notifUrl;
+    const muatNotif = async () => {
+      if (document.hidden) return;
+      try {
+        const respons = await window.fetch(urlNotif, {
+          headers: { Accept: 'application/json' },
+          credentials: 'same-origin',
+          cache: 'no-store',
+        });
+        if (
+          respons.ok &&
+          !respons.redirected &&
+          respons.headers.get('content-type')?.includes('application/json')
+        ) {
+          const data = await respons.json();
+          if (Array.isArray(data.item)) renderDaftarNotif(data.item);
+        }
+      } catch {
+        // Pertahankan daftar pemberitahuan terakhir bila koneksi sementara terputus.
+      }
+    };
+    window.setInterval(muatNotif, 30_000);
+    window.addEventListener('armada:diperbarui', muatNotif);
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) muatNotif();
+    });
+  }
+
+  notif?.addEventListener('toggle', () => {
+    if (notif.open && profil) profil.open = false;
+  });
+  profil?.addEventListener('toggle', () => {
+    if (profil.open && notif) notif.open = false;
+  });
+
   document.addEventListener('keydown', (event) => {
-    if (event.key !== 'Escape' || !layarKecil.matches || root.dataset.sidebar !== 'terbuka') return;
+    if (event.key !== 'Escape') return;
+    if (notif?.open) {
+      notif.open = false;
+      notif.querySelector('summary')?.focus({ preventScroll: true });
+      return;
+    }
+    if (profil?.open) {
+      profil.open = false;
+      profil.querySelector('summary')?.focus({ preventScroll: true });
+      return;
+    }
+    if (!layarKecil.matches || root.dataset.sidebar !== 'terbuka') return;
     tampilkan(false);
     tombol.focus({ preventScroll: true });
   });
 
   document.addEventListener('click', (event) => {
+    if (notif?.open && !notif.contains(event.target)) notif.open = false;
+    if (profil?.open && !profil.contains(event.target)) profil.open = false;
     if (!layarKecil.matches || root.dataset.sidebar !== 'terbuka') return;
     if (sidebar.contains(event.target) || tombol.contains(event.target)) return;
     if (sidebar.contains(document.activeElement)) tombol.focus({ preventScroll: true });
