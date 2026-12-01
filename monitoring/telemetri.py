@@ -12,6 +12,7 @@ from django.utils.timezone import localtime
 
 from .akun_sopir import VERSI_PERSETUJUAN_SOPIR, truk_untuk_sopir
 from .data_contoh import AREA, CABANG_RUTE, EKSPEDITUR, RUTE
+from .foto_profil import url_foto_pengemudi
 from .models import (
     AreaOperasi,
     Ekspeditur,
@@ -901,11 +902,13 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
                 and st.lon is not None
             )
 
-        nama_sopir = (
-            sesi_acuan.pengemudi.nama
+        sopir_acuan = (
+            sesi_acuan.pengemudi
             if sesi_acuan is not None and sesi_acuan.pengemudi_id
-            else (st.pengemudi.nama if st is not None and st.pengemudi else None)
+            else (st.pengemudi if st is not None and st.pengemudi else None)
         )
+        nama_sopir = sopir_acuan.nama if sopir_acuan is not None else None
+        foto_sopir = url_foto_pengemudi(sopir_acuan)
         mulai_iso = localtime(sesi_acuan.mulai).isoformat() if sesi_acuan is not None else None
         selesai_iso = (
             localtime(sesi_acuan.selesai).isoformat()
@@ -919,6 +922,7 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
                 "ekspeditur": kode_vendor,
                 "posisi": None,
                 "pengemudi": nama_sopir,
+                "fotoPengemudi": foto_sopir,
                 "sesiAktif": sedang_aktif,
                 "mulaiSesi": mulai_iso,
                 "selesaiSesi": selesai_iso,
@@ -936,6 +940,7 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
                 "baterai": st.baterai,
                 "terakhir": localtime(st.waktu_gps).isoformat(),
                 "pengemudi": nama_sopir,
+                "fotoPengemudi": foto_sopir,
                 "sesiAktif": sedang_aktif,
                 "mulaiSesi": mulai_iso,
                 "selesaiSesi": selesai_iso,

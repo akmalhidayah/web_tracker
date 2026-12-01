@@ -1,4 +1,5 @@
 {% extends 'monitoring/base.html' %}
+{% load navigasi %}
 
 {% block judul %}{{ judul }} | Tracker Tonasa{% endblock %}
 
@@ -40,7 +41,7 @@
           <thead>
             <tr>
               {% if daftar_pengemudi %}
-                <th scope="col" class="summary-name">Nama pengemudi</th>
+                <th scope="col" class="summary-name">Pengemudi</th>
                 <th scope="col">Nomor HP</th>
                 <th scope="col">Nomor lambung aktif</th>
               {% else %}
@@ -56,7 +57,20 @@
             {% for item in halaman %}
               <tr>
                 {% if daftar_pengemudi %}
-                  <th scope="row" class="summary-name">{{ item.nama }}</th>
+                  {% with url_foto=item|foto_pengemudi_url %}
+                    <th scope="row" class="summary-name">
+                      <span class="pengemudi-sel">
+                        <span class="pengemudi-avatar" aria-hidden="true">
+                          {% if url_foto %}
+                            <img src="{{ url_foto }}" alt="" width="38" height="38" loading="lazy">
+                          {% else %}
+                            <span class="pengemudi-inisial">{{ item.nama|slice:':1'|upper }}</span>
+                          {% endif %}
+                        </span>
+                        <span class="pengemudi-nama">{{ item.nama }}</span>
+                      </span>
+                    </th>
+                  {% endwith %}
                   <td>{{ item.nomor_hp|default:'—' }}</td>
                   <td>
                     <div class="vendor-master-trucks">

@@ -321,6 +321,8 @@ body.login #container {
 .pil-staf { color: var(--accent-ink); background: var(--accent-pale); }
 .chip-warna { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
 .chip-warna i { flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.tonasa-admin #result_list tbody th.field-profil_pengemudi a { display: inline-flex; align-items: center; color: var(--ink); text-decoration: none; }
+.tonasa-admin #result_list tbody th.field-profil_pengemudi a:hover .pengemudi-nama { color: var(--chrome); text-decoration: underline; }
 
 /* Tombol formulir dan halaman konfirmasi, senada dengan panel */
 .tonasa-admin :is(.submit-row input, .submit-row a.button, .object-tools a, form > div > a.cancel-link) {

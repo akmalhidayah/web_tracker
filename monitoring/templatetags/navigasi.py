@@ -3,11 +3,13 @@ from django.contrib import admin
 from django.urls import reverse
 
 from ..akun import ekspeditur_akun
+from ..foto_profil import url_foto_pengemudi
 from ..pemberitahuan import ambil_pemberitahuan
 
 
 register = template.Library()
 register.simple_tag(ekspeditur_akun)
+register.filter("foto_pengemudi_url", url_foto_pengemudi)
 
 
 @register.simple_tag(takes_context=True)

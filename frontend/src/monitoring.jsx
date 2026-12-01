@@ -688,6 +688,23 @@ function PetaArmada({ data, ekspeditur, truk, terpilih, pilihTruk }) {
   );
 }
 
+function IkonArmada({ foto }) {
+  const [gagal, setGagal] = useState(false);
+
+  useEffect(() => {
+    setGagal(false);
+  }, [foto]);
+
+  if (foto && !gagal) {
+    return (
+      <span className="tile-icon vendor-icon fleet-driver-photo" aria-hidden="true">
+        <img src={foto} alt="" loading="lazy" onError={() => setGagal(true)} />
+      </span>
+    );
+  }
+  return <span className="tile-icon vendor-icon"><Truck size={17} aria-hidden="true" /></span>;
+}
+
 function DetailTruk({ unit, ekspeditur, hariIni, tutup }) {
   const sudahSelesai = unit.status === "selesai";
   const waktuTerakhir = formatWaktuRingkas(unit.terakhir, hariIni);
@@ -706,7 +723,15 @@ function DetailTruk({ unit, ekspeditur, hariIni, tutup }) {
       </div>
       <p className={`status-pill tone-${unit.status}`}><span className="status-dot" />{STATUS[unit.status]}</p>
       <dl className="truck-facts">
-        {unit.pengemudi && <div><dt>Pengemudi</dt><dd>{unit.pengemudi}</dd></div>}
+        {unit.pengemudi && (
+          <div>
+            <dt>Pengemudi</dt>
+            <dd className="detail-driver">
+              {unit.fotoPengemudi && <img src={unit.fotoPengemudi} alt="" className="detail-driver-photo" loading="lazy" />}
+              <span>{unit.pengemudi}</span>
+            </dd>
+          </div>
+        )}
         {sudahSelesai ? (
           <div><dt>Waktu sesi</dt><dd>{rentangSesi ?? "—"}</dd></div>
         ) : (
@@ -791,7 +816,7 @@ function DaftarArmada({ ekspeditur, truk, terpilih, pilihTruk, filter, ubahFilte
                   onClick={() => pilihTruk(terpilih?.nomor === unit.nomor ? null : unit.nomor)}
                   style={gayaEkspeditur(ekspeditur[unit.ekspeditur])}
                 >
-                  <span className="tile-icon vendor-icon"><Truck size={17} aria-hidden="true" /></span>
+                  <IkonArmada foto={unit.fotoPengemudi} />
                   <span className="truck-name">
                     <strong>{unit.nomor}</strong>
                     <small className="vendor-name">

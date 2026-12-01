@@ -9,7 +9,7 @@ from django.core.exceptions import PermissionDenied
 from django.core.paginator import Paginator
 from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import Prefetch, Q
-from django.http import JsonResponse, StreamingHttpResponse
+from django.http import Http404, HttpResponse, JsonResponse, StreamingHttpResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
@@ -47,6 +47,21 @@ def _cakupan_dashboard(pengguna):
     if ekspeditur is None and not pengguna.is_superuser:
         raise PermissionDenied("Akun ini memerlukan Ekspeditur aktif.")
     return ekspeditur
+
+
+@login_required
+@require_http_methods(["GET", "HEAD"])
+def foto_pengemudi(request, pk):
+    ekspeditur = _cakupan_dashboard(request.user)
+    daftar = Pengemudi.objects.only("pk", "ekspeditur_id", "foto_profil")
+    if ekspeditur is not None:
+        daftar = daftar.filter(ekspeditur=ekspeditur)
+    sopir = get_object_or_404(daftar, pk=pk)
+    if not sopir.foto_profil:
+        raise Http404("Pengemudi belum memiliki foto profil.")
+    respons = HttpResponse(bytes(sopir.foto_profil), content_type="image/jpeg")
+    respons["Cache-Control"] = "private, max-age=86400" if request.GET.get("v") else "no-cache"
+    return respons
 
 
 @never_cache

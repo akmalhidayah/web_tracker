@@ -10,6 +10,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 
 from .akun_sopir import simpan_akun_dan_penugasan_sopir
 from .forms import PengemudiForm, PenggunaTambahForm, PenggunaUbahForm
+from .foto_profil import url_foto_pengemudi
 from .models import (
     AksesVendor,
     AkunGoogleWeb,
@@ -298,10 +299,29 @@ class PengemudiAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
         ("Akun aplikasi sopir", {"fields": ("nomor_hp", "pin_baru")}),
         ("Penugasan", {"fields": ("truk_ditugaskan",)}),
     )
-    list_display = ("nama", "ekspeditur_chip", "nomor_hp_tampil", "login_mobile", "status")
+    list_display = ("profil_pengemudi", "ekspeditur_chip", "nomor_hp_tampil", "login_mobile", "status")
+    list_display_links = ("profil_pengemudi",)
     list_filter = ("ekspeditur", "aktif")
     search_fields = ("nama", "email", "nomor_hp", "ekspeditur__nama")
     list_select_related = ("ekspeditur", "akun_sopir")
+
+    @admin.display(description="Pengemudi", ordering="nama")
+    def profil_pengemudi(self, obj):
+        url_foto = url_foto_pengemudi(obj)
+        inisial = (obj.nama[:1] or "?").upper()
+        avatar = (
+            format_html('<img src="{}" alt="" width="38" height="38" loading="lazy">', url_foto)
+            if url_foto
+            else format_html('<span class="pengemudi-inisial">{}</span>', inisial)
+        )
+        return format_html(
+            '<span class="pengemudi-sel">'
+            '<span class="pengemudi-avatar" aria-hidden="true">{}</span>'
+            '<span class="pengemudi-nama">{}</span>'
+            '</span>',
+            avatar,
+            obj.nama,
+        )
 
     def save_model(self, request, obj, form, change):
         sebelumnya = Pengemudi.objects.select_for_update().get(pk=obj.pk) if change else None

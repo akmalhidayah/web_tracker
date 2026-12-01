@@ -214,6 +214,19 @@ class AutentikasiSopirTests(TestCase):
                 self.assertContains(respons, f'data:image/jpeg;base64,{profil["foto_profil"]}')
                 self.assertContains(respons, email)
 
+                url_foto = reverse("monitoring:foto_pengemudi", args=[self.sopir.pk])
+                respons_foto = self.client.get(url_foto)
+                self.assertEqual(respons_foto.status_code, 200)
+                self.assertEqual(respons_foto["Content-Type"], "image/jpeg")
+                alamat_daftar = (
+                    reverse("admin:monitoring_pengemudi_changelist")
+                    if pengguna.is_superuser
+                    else reverse("monitoring:master_pengemudi")
+                )
+                daftar_html = self.client.get(alamat_daftar)
+                self.assertContains(daftar_html, url_foto)
+                self.assertContains(daftar_html, "pengemudi-nama")
+
                 unggahan_rusak = SimpleUploadedFile("rusak.png", b"bukan foto", "image/png")
                 self.assertContains(self.client.post(alamat, {
                     **data, "email": "gagal@example.com", "foto_baru": unggahan_rusak,

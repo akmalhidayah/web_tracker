@@ -377,6 +377,8 @@ button { cursor: pointer; }
 
 .tile-icon { width: 32px; height: 32px; border-radius: 8px; flex: 0 0 auto; display: grid; place-items: center; color: var(--tone); background: var(--tint); }
 .tile-icon.vendor-icon { color: var(--vendor-ink); background: var(--vendor-tint); }
+.tile-icon.fleet-driver-photo { overflow: hidden; padding: 0; border-radius: 50%; border: 1.5px solid var(--vendor-ink); background: var(--paper); }
+.tile-icon.fleet-driver-photo > img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--tone); flex: 0 0 auto; }
 .status-text { color: var(--tone); font-weight: 700; }
 
@@ -816,7 +818,27 @@ input, select { font-size: .77rem; color: var(--ink); }
 .truck-facts { margin-top: 8px; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 10px; }
 .truck-facts dt { font-size: .66rem; color: var(--muted); }
 .truck-facts dd { margin-top: 2px; font-weight: 700; font-size: .75rem; overflow-wrap: anywhere; }
+.detail-driver { display: inline-flex; align-items: center; gap: 6px; }
+.detail-driver-photo { flex: none; width: 22px; height: 22px; border-radius: 50%; object-fit: cover; border: 1px solid var(--line); }
 .detail-note { margin-top: 6px; font-size: .67rem; }
+
+.pengemudi-sel { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.pengemudi-avatar {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  overflow: hidden;
+  border-radius: 50%;
+  border: 1.5px solid var(--chrome-tint);
+  background: var(--chrome-light);
+  color: var(--chrome-strong);
+  box-shadow: 0 1px 2px #152c4212;
+}
+.pengemudi-avatar > img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pengemudi-inisial { font-size: .88rem; font-weight: 700; line-height: 1; }
+.pengemudi-nama { font-size: .76rem; font-weight: 600; color: var(--ink); line-height: 1.25; }
 
 .report-heading {
   display: flex;
