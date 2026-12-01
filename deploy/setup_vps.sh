@@ -10,9 +10,10 @@ if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>
 fi
 sudo systemctl enable --now docker
 
-echo "==> [2/4] Mengamankan firewall UFW (port 22, 80, 443)..."
+echo "==> [2/4] Mengamankan firewall UFW (port 22, 2222, 80, 443)..."
 if command -v ufw >/dev/null 2>&1; then
   sudo ufw allow 22/tcp >/dev/null
+  sudo ufw allow 2222/tcp >/dev/null
   sudo ufw allow 80/tcp >/dev/null
   sudo ufw allow 443/tcp >/dev/null
   sudo ufw --force enable >/dev/null
