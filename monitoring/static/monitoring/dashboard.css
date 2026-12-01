@@ -472,54 +472,6 @@ button { cursor: pointer; }
   box-shadow: 0 2px 6px #0006;
 }
 .login-logos { gap: 10px; padding: 7px 9px; border: 1px solid #ffffff82; border-radius: 12px; background: #fffc; }
-.login-scene-bottom {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-}
-.login-kicker {
-  align-self: flex-start;
-  display: inline-block;
-  padding: 6px 10px;
-  border: 1px solid #fff3;
-  border-radius: 999px;
-  color: #fff2e4;
-  background: #20172266;
-  font-size: .69rem;
-  font-weight: 650;
-  letter-spacing: .08em;
-  text-transform: uppercase;
-}
-.login-apk-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 6px 8px 6px 11px;
-  border: 1px solid #ffffff52;
-  border-radius: 999px;
-  color: #fff;
-  background: #1d162cb8;
-  backdrop-filter: blur(8px);
-  font-size: .75rem;
-  font-weight: 650;
-  transition: background-color .18s ease, border-color .18s ease, transform .18s ease;
-}
-.login-apk-pill:hover {
-  background: var(--chrome-strong);
-  border-color: #ffffff99;
-  transform: translateY(-1px);
-}
-.login-apk-pill small {
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: #f59e0b;
-  color: #1f1300;
-  font-size: .66rem;
-  font-weight: 800;
-  letter-spacing: .02em;
-}
 .login-panel {
   display: grid;
   place-items: center;
