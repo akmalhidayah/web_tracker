@@ -3,8 +3,11 @@
 
 	handle_path /static/* {
 		root * /srv/staticfiles
-		file_server
+		@apk path *.apk
+		header @apk Content-Type "application/vnd.android.package-archive"
+		header @apk Content-Disposition "attachment; filename=\"Tracker-Clinker-Tonasa.apk\""
 		header Cache-Control "public, max-age=604800"
+		file_server
 	}
 
 	reverse_proxy web:8000 {

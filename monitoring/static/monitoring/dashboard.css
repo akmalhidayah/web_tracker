@@ -440,7 +440,45 @@ button { cursor: pointer; }
 .login-brand { flex: 1; min-width: 0; padding: 0; }
 .login-brand strong { font-size: clamp(.9rem, 1.4vw, 1.04rem); }
 .login-brand small { max-width: 228px; color: #f5eef0; line-height: 1.35; }
+.login-brand-trigger {
+  flex: 0 1 auto;
+  padding: 6px 10px 6px 6px;
+  margin: -6px 0 -6px -6px;
+  border: 1px solid transparent;
+  border-radius: 15px;
+  color: inherit;
+  background: transparent;
+  text-align: left;
+  transition: background-color .18s ease, border-color .18s ease, transform .18s ease;
+}
+.login-brand-trigger:hover {
+  background: #ffffff17;
+  border-color: #ffffff38;
+  transform: translateY(-1px);
+}
+.login-brand-icon-wrap { position: relative; display: inline-flex; flex-shrink: 0; }
+.login-brand-badge {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 2px solid #261f33;
+  border-radius: 50%;
+  background: var(--chrome);
+  color: #fff;
+  box-shadow: 0 2px 6px #0006;
+}
 .login-logos { gap: 10px; padding: 7px 9px; border: 1px solid #ffffff82; border-radius: 12px; background: #fffc; }
+.login-scene-bottom {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
 .login-kicker {
   align-self: flex-start;
   display: inline-block;
@@ -453,6 +491,34 @@ button { cursor: pointer; }
   font-weight: 650;
   letter-spacing: .08em;
   text-transform: uppercase;
+}
+.login-apk-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 6px 8px 6px 11px;
+  border: 1px solid #ffffff52;
+  border-radius: 999px;
+  color: #fff;
+  background: #1d162cb8;
+  backdrop-filter: blur(8px);
+  font-size: .75rem;
+  font-weight: 650;
+  transition: background-color .18s ease, border-color .18s ease, transform .18s ease;
+}
+.login-apk-pill:hover {
+  background: var(--chrome-strong);
+  border-color: #ffffff99;
+  transform: translateY(-1px);
+}
+.login-apk-pill small {
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: #f59e0b;
+  color: #1f1300;
+  font-size: .66rem;
+  font-weight: 800;
+  letter-spacing: .02em;
 }
 .login-panel {
   display: grid;
@@ -538,6 +604,96 @@ button { cursor: pointer; }
   background: #f7f6fa;
 }
 .login-google .google-button:hover { background: var(--chrome-light); }
+
+.apk-dialog {
+  width: min(calc(100% - 28px), 440px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid #ffffffba;
+  border-radius: 22px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 28px 70px #150e2475;
+}
+.apk-dialog::backdrop {
+  background: #140f218c;
+  backdrop-filter: blur(5px);
+}
+.apk-dialog-card { padding: 22px; display: grid; gap: 18px; }
+.apk-dialog-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; }
+.apk-dialog-brand { display: flex; align-items: center; gap: 13px; min-width: 0; }
+.apk-dialog-brand img { flex-shrink: 0; border-radius: 14px; box-shadow: 0 6px 16px #f59e0b38; }
+.apk-dialog-brand h2 { color: var(--chrome-strong); font-size: 1.08rem; line-height: 1.25; letter-spacing: -.02em; }
+.apk-dialog-brand p { margin-top: 2px; color: var(--muted); font-size: .77rem; }
+.apk-dialog-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
+.apk-dialog-chips span {
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--chrome-light);
+  border: 1px solid var(--chrome-tint);
+  color: var(--chrome-strong);
+  font-size: .68rem;
+  font-weight: 700;
+}
+.apk-dialog-close { flex-shrink: 0; border-radius: 10px; color: var(--muted); }
+.apk-dialog-steps {
+  list-style: none;
+  counter-reset: langkah;
+  display: grid;
+  gap: 10px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: #f9f8fc;
+}
+.apk-dialog-steps li {
+  counter-increment: langkah;
+  position: relative;
+  padding-left: 30px;
+  display: grid;
+  gap: 2px;
+}
+.apk-dialog-steps li::before {
+  content: counter(langkah);
+  position: absolute;
+  left: 0;
+  top: 1px;
+  display: grid;
+  place-items: center;
+  width: 21px;
+  height: 21px;
+  border-radius: 50%;
+  background: var(--chrome-tint);
+  color: var(--chrome-strong);
+  font-size: .72rem;
+  font-weight: 800;
+}
+.apk-dialog-steps strong { font-size: .8rem; color: var(--ink); }
+.apk-dialog-steps span { font-size: .74rem; color: var(--muted); line-height: 1.4; }
+.apk-dialog-actions { display: grid; gap: 8px; }
+.apk-download-btn {
+  width: 100%;
+  min-height: 45px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--chrome-strong);
+  color: #fff;
+  font-size: .86rem;
+  font-weight: 700;
+  text-decoration: none;
+}
+.apk-download-btn:hover { background: var(--chrome); color: #fff; }
+.apk-copy-btn {
+  width: 100%;
+  min-height: 39px;
+  border-radius: 999px;
+  background: var(--paper);
+  color: var(--chrome-strong);
+  border-color: var(--chrome-tint);
+  font-size: .78rem;
+}
+.apk-copy-btn:hover { background: var(--chrome-light); }
+.apk-copy-btn.is-copied { background: #e5f5ec; border-color: #b7e3c9; color: #137348; }
 @media (max-width: 760px) {
   .login-shell { grid-template-columns: minmax(0, 1fr); width: min(100%, 510px); min-height: 0; border-radius: 20px; }
   .login-scene { min-height: 182px; padding: 19px; gap: 24px; background-position: center 43%; }

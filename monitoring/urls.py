@@ -1,7 +1,7 @@
 from django.contrib.auth.views import LogoutView
 from django.urls import path
 
-from .views_google import MasukTracker, callback_google, mulai_google
+from .views_google import MasukTracker, callback_google, mulai_google, unduh_apk
 from .views import (
     GantiSandi,
     buat_laporan,
@@ -22,6 +22,7 @@ from .views import (
 app_name = "monitoring"
 urlpatterns = [
     path("masuk/", MasukTracker.as_view(), name="masuk"),
+    path("unduh/", unduh_apk, name="unduh_apk"),
     path("auth/google/masuk/", mulai_google, name="masuk_google"),
     path("auth/google/hubungkan/", mulai_google, {"hubungkan": True}, name="hubungkan_google"),
     path("auth/google/callback/", callback_google, name="callback_google"),

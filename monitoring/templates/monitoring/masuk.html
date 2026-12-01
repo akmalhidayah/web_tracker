@@ -14,19 +14,60 @@
   <main class="login-shell">
     <div class="login-scene">
       <div class="login-scene-top">
-        <div class="brand login-brand">
-          <img src="{% aset_versi 'monitoring/tracker-icon.png' %}" width="48" height="48" alt="">
-          <div>
-            <strong>Tracker Clinker Tonasa</strong>
-            <small>Dept. Of Project Management &amp; Main Support</small>
+        {% if apk_tersedia %}
+          <button
+            type="button"
+            class="brand login-brand login-brand-trigger"
+            data-buka-apk
+            aria-haspopup="dialog"
+            aria-controls="dialog-unduh-apk"
+            title="Klik untuk mengunduh Aplikasi Sopir Android"
+          >
+            <span class="login-brand-icon-wrap">
+              <img src="{% aset_versi 'monitoring/tracker-icon.png' %}" width="48" height="48" alt="">
+              <span class="login-brand-badge" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M12 4v11m0 0-4-4m4 4 4-4M5 20h14"/>
+                </svg>
+              </span>
+            </span>
+            <div>
+              <strong>Tracker Clinker Tonasa</strong>
+              <small>Dept. Of Project Management &amp; Main Support</small>
+            </div>
+          </button>
+        {% else %}
+          <div class="brand login-brand">
+            <img src="{% aset_versi 'monitoring/tracker-icon.png' %}" width="48" height="48" alt="">
+            <div>
+              <strong>Tracker Clinker Tonasa</strong>
+              <small>Dept. Of Project Management &amp; Main Support</small>
+            </div>
           </div>
-        </div>
+        {% endif %}
         <div class="logos login-logos">
           <img src="{% static 'monitoring/logo_sig.png' %}" width="35" height="30" alt="SIG">
           <img src="{% static 'monitoring/logo_semen_tonasa.png' %}" width="30" height="30" alt="Semen Tonasa">
         </div>
       </div>
-      <span class="login-kicker">Monitoring armada</span>
+      <div class="login-scene-bottom">
+        <span class="login-kicker">Monitoring armada</span>
+        {% if apk_tersedia %}
+          <button
+            type="button"
+            class="login-apk-pill"
+            data-buka-apk
+            aria-haspopup="dialog"
+            aria-controls="dialog-unduh-apk"
+          >
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12m0 0-4-4m4 4 4-4M5 20h14"/>
+            </svg>
+            <span>Aplikasi Sopir</span>
+            <small>Unduh APK</small>
+          </button>
+        {% endif %}
+      </div>
     </div>
     <section class="login-panel" aria-labelledby="judul-masuk">
       <div class="login-card">
@@ -70,5 +111,61 @@
       </div>
     </section>
   </main>
+
+  {% if apk_tersedia %}
+    <dialog id="dialog-unduh-apk" class="apk-dialog" aria-labelledby="judul-unduh-apk">
+      <div class="apk-dialog-card">
+        <div class="apk-dialog-head">
+          <div class="apk-dialog-brand">
+            <img src="{% aset_versi 'monitoring/tracker-icon.png' %}" width="54" height="54" alt="">
+            <div>
+              <h2 id="judul-unduh-apk">Aplikasi Sopir Android</h2>
+              <p>Tracker Clinker Tonasa · Resmi Operasional</p>
+              <div class="apk-dialog-chips">
+                <span>Versi 1.0.0</span>
+                <span>Android 8.0+</span>
+                {% if apk_ukuran %}<span>{{ apk_ukuran }}</span>{% endif %}
+              </div>
+            </div>
+          </div>
+          <button type="button" class="icon-button apk-dialog-close" data-tutup-apk aria-label="Tutup jendela unduhan">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18"/>
+            </svg>
+          </button>
+        </div>
+
+        <ol class="apk-dialog-steps">
+          <li>
+            <strong>Unduh &amp; Pasang</strong>
+            <span>Ketuk tombol di bawah, buka file APK, lalu izinkan pemasangan dari browser bila diminta.</span>
+          </li>
+          <li>
+            <strong>Masuk Akun Sopir</strong>
+            <span>Gunakan Nomor HP &amp; PIN dari Ekspeditur atau akun Google yang terdaftar.</span>
+          </li>
+          <li>
+            <strong>Mulai Shift Operasional</strong>
+            <span>Pilih nomor lambung truk dan tekan <b>Mulai</b> — pelacakan tetap aktif meski layar terkunci.</span>
+          </li>
+        </ol>
+
+        <div class="apk-dialog-actions">
+          <a href="{% url 'monitoring:unduh_apk' %}" class="button apk-download-btn" download="Tracker-Clinker-Tonasa.apk">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v12m0 0-4-4m4 4 4-4M5 20h14"/>
+            </svg>
+            <span>Unduh Aplikasi Android{% if apk_ukuran %} ({{ apk_ukuran }}){% endif %}</span>
+          </a>
+          <button type="button" class="button apk-copy-btn" data-salin-link="{% url 'monitoring:unduh_apk' %}">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+            </svg>
+            <span>Salin Link untuk Dibagikan ke Sopir</span>
+          </button>
+        </div>
+      </div>
+    </dialog>
+  {% endif %}
 </body>
 </html>

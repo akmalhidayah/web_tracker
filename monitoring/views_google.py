@@ -1,5 +1,6 @@
 from base64 import urlsafe_b64encode
 from hashlib import sha256
+from pathlib import Path
 from secrets import token_urlsafe
 from time import time
 from urllib.parse import urlencode
@@ -8,14 +9,17 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import HASH_SESSION_KEY, get_user_model, login
 from django.contrib.auth.views import LoginView
+from django.contrib.staticfiles import finders
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
+from django.http import Http404
 from django.shortcuts import redirect, resolve_url
 from django.utils.crypto import constant_time_compare
+from django.utils.formats import number_format
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
-from django.views.decorators.http import require_GET, require_POST
+from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
 from .forms import MasukForm
 from .google_auth import (
@@ -27,10 +31,34 @@ from .google_auth import (
     verifikasi_identitas_google,
 )
 from .models import AkunGoogleWeb
+from .templatetags.aset import aset_versi
 
 
 KUNCI_ALUR_GOOGLE = "alur_google"
 MASA_ALUR_GOOGLE = 600
+ASET_APK_SOPIR = "monitoring/unduhan/Tracker-Clinker-Tonasa.apk"
+
+
+def info_apk_sopir():
+    jalur = finders.find(ASET_APK_SOPIR)
+    if not jalur:
+        calon = Path(settings.STATIC_ROOT) / ASET_APK_SOPIR
+        jalur = str(calon) if calon.is_file() else None
+    if not jalur:
+        return {"apk_tersedia": False, "apk_ukuran": ""}
+    ukuran_mb = Path(jalur).stat().st_size / (1024 * 1024)
+    return {
+        "apk_tersedia": True,
+        "apk_ukuran": f"{number_format(ukuran_mb, decimal_pos=1)} MB",
+    }
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD"])
+def unduh_apk(_request):
+    if not info_apk_sopir()["apk_tersedia"]:
+        raise Http404("File APK belum tersedia.")
+    return redirect(aset_versi(ASET_APK_SOPIR))
 
 
 class MasukTracker(LoginView):
@@ -39,7 +67,11 @@ class MasukTracker(LoginView):
     redirect_authenticated_user = True
 
     def get_context_data(self, **kwargs):
-        return super().get_context_data(google_tersedia=google_web_tersedia(), **kwargs)
+        return super().get_context_data(
+            google_tersedia=google_web_tersedia(),
+            **info_apk_sopir(),
+            **kwargs,
+        )
 
 
 def _boleh_masuk(request, pengguna):

@@ -76,7 +76,13 @@ class AutentikasiGoogleTests(TestCase):
 
     def test_dashboard_membutuhkan_csrf_dan_konfigurasi(self):
         halaman = reverse("monitoring:masuk")
-        self.assertContains(self.client.get(halaman), "Masuk dengan Google")
+        respons_masuk = self.client.get(halaman)
+        self.assertContains(respons_masuk, "Masuk dengan Google")
+        self.assertContains(respons_masuk, 'id="dialog-unduh-apk"')
+        self.assertContains(respons_masuk, reverse("monitoring:unduh_apk"))
+        unduh = self.client.get(reverse("monitoring:unduh_apk"))
+        self.assertEqual(unduh.status_code, 302)
+        self.assertIn("Tracker-Clinker-Tonasa.apk", unduh["Location"])
         with self.settings(GOOGLE_CLIENT_SECRET=""):
             self.assertNotContains(self.client.get(halaman), "Masuk dengan Google")
         csrf_client = Client(enforce_csrf_checks=True)
