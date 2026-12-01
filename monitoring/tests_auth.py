@@ -283,3 +283,8 @@ class AkunContohTests(TestCase):
                 token = respons.json()["token"]
                 respons = self.client.get(reverse("api_truk_sopir"), HTTP_AUTHORIZATION=f"Bearer {token}")
                 self.assertEqual({truk["nomor_lambung"] for truk in respons.json()["truk"]}, lambung)
+
+    def test_healthz_siap_untuk_pemeriksaan_server(self):
+        respons = self.client.get(reverse("healthz"))
+        self.assertEqual(respons.status_code, 200)
+        self.assertEqual(respons.json(), {"status": "ok"})

@@ -111,7 +111,15 @@ class BatasLoginSopir(SimpleRateThrottle):
     rate = "30/min"
 
     def get_cache_key(self, request, view):
-        return self.cache_format % {"scope": "login_sopir", "ident": request.META.get("REMOTE_ADDR", "")}
+        return self.cache_format % {"scope": "login_sopir", "ident": self.get_ident(request)}
+
+
+class BatasTelemetriSopir(SimpleRateThrottle):
+    rate = "240/min"
+
+    def get_cache_key(self, request, view):
+        ident = getattr(request.user, "pk", None) or self.get_ident(request)
+        return self.cache_format % {"scope": "telemetri_sopir", "ident": ident}
 
 
 class NomorHpSopir(serializers.CharField):
@@ -556,6 +564,8 @@ class SelesaiShiftSopir(ApiSopir):
 
 
 class TerimaTitikGps(ApiSopir):
+    throttle_classes = (BatasTelemetriSopir,)
+
     def post(self, request):
         form = DataPaketTelemetri(data=request.data)
         form.is_valid(raise_exception=True)

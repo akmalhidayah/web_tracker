@@ -22,6 +22,12 @@ ALLOWED_HOSTS = [
 if DEBUG:
     ALLOWED_HOSTS.append("10.0.2.2")
 
+CSRF_TRUSTED_ORIGINS = [
+    asal.strip()
+    for asal in os.environ.get("DJANGO_CSRF_TRUSTED_ORIGINS", "").split(",")
+    if asal.strip()
+]
+
 SOPIR_DEV_ORIGINS = (
     {"http://127.0.0.1:8732", "http://localhost:8732"} if DEBUG else set()
 )
@@ -71,13 +77,32 @@ TEMPLATES = [
 ]
 WSGI_APPLICATION = "config.wsgi.application"
 
-DATABASES = {
-    "default": {
-        "ENGINE": "django.db.backends.sqlite3",
-        "NAME": os.environ.get("DJANGO_DB_PATH", BASE_DIR / "db.sqlite3"),
+if os.environ.get("POSTGRES_DB"):
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.postgresql",
+            "NAME": os.environ["POSTGRES_DB"],
+            "USER": os.environ.get("POSTGRES_USER", "tracker"),
+            "PASSWORD": os.environ.get("POSTGRES_PASSWORD", ""),
+            "HOST": os.environ.get("POSTGRES_HOST", "db"),
+            "PORT": os.environ.get("POSTGRES_PORT", "5432"),
+            "CONN_MAX_AGE": int(os.environ.get("CONN_MAX_AGE", "60")),
+            "CONN_HEALTH_CHECKS": True,
+        }
     }
-}
+else:
+    DATABASES = {
+        "default": {
+            "ENGINE": "django.db.backends.sqlite3",
+            "NAME": os.environ.get("DJANGO_DB_PATH", BASE_DIR / "db.sqlite3"),
+        }
+    }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+NUM_PROXIES = int(os.environ.get("DJANGO_NUM_PROXIES", "0"))
+REST_FRAMEWORK = {
+    "NUM_PROXIES": NUM_PROXIES if NUM_PROXIES > 0 else None,
+}
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": f"django.contrib.auth.password_validation.{validator}"}
@@ -98,8 +123,17 @@ GOOGLE_REDIRECT_URI = os.environ.get(
 LOGIN_URL = "monitoring:masuk"
 LOGIN_REDIRECT_URL = "monitoring:monitoring"
 LOGOUT_REDIRECT_URL = "monitoring:masuk"
-SESSION_COOKIE_SECURE = not DEBUG
-CSRF_COOKIE_SECURE = not DEBUG
+
+GUNAKAN_HTTPS = os.environ.get("DJANGO_HTTPS", "0" if DEBUG else "1") == "1"
+SESSION_COOKIE_SECURE = GUNAKAN_HTTPS
+CSRF_COOKIE_SECURE = GUNAKAN_HTTPS
+CSRF_COOKIE_HTTPONLY = True
+SECURE_SSL_REDIRECT = GUNAKAN_HTTPS and os.environ.get("DJANGO_SSL_REDIRECT", "0") == "1"
+if GUNAKAN_HTTPS:
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_HSTS_SECONDS", "31536000"))
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
 
 LANGUAGE_CODE = "id"
 TIME_ZONE = "Asia/Makassar"
@@ -108,4 +142,5 @@ USE_TZ = True
 USE_THOUSAND_SEPARATOR = True
 
 STATIC_URL = "/static/"
+STATIC_ROOT = Path(os.environ.get("DJANGO_STATIC_ROOT", BASE_DIR / "staticfiles"))
 SECURE_REFERRER_POLICY = "strict-origin-when-cross-origin"
