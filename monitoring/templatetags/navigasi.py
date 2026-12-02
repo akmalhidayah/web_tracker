@@ -47,6 +47,7 @@ def menu_master(context, ekspeditur_vendor=None):
         ("monitoring", "Ekspeditur", "Ekspeditur", "vendor"),
         ("monitoring", "Truk", "Truk", "truk"),
         ("monitoring", "Pengemudi", "Pengemudi", "orang"),
+        ("monitoring", "AreaOperasi", "Area Operasi", "peta"),
         ("auth", "User", "User Panel", "akses"),
     )
     match = request.resolver_match
@@ -68,6 +69,7 @@ IKON_MODEL = {
     "ekspeditur": "vendor",
     "truk": "truk",
     "pengemudi": "orang",
+    "areaoperasi": "peta",
     "user": "akses",
     "group": "akses",
 }

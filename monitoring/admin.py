@@ -379,16 +379,62 @@ def teks_ton(nilai):
 @admin.register(AreaOperasi)
 class AreaOperasiAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
     panel_ikon = "peta"
+    panel_judul = "Area Operasi"
     panel_tambah = "Area Operasi"
     panel_deskripsi = "Batas poligon muat/bongkar dan durasi diam minimum untuk perhitungan ritase."
     panel_cari = "Cari nama atau kode area…"
-    list_display = ("nama", "kode", "jenis", "durasi_minimum_detik", "versi", "status")
+    list_display = ("nama", "kode", "jenis", "durasi_diam", "versi", "status")
     list_filter = ("jenis", "aktif")
     search_fields = ("nama", "kode")
+    fieldsets = (
+        (
+            "Identitas & Durasi Ritase",
+            {
+                "fields": ("nama", "kode", "jenis", "durasi_minimum_detik", "aktif"),
+                "description": (
+                    "Truk wajib berada di dalam poligon area dengan kecepatan pelan/diam "
+                    "minimal sesuai durasi di bawah agar terhitung muat atau bongkar."
+                ),
+            },
+        ),
+        (
+            "Koordinat & Poligon Geofence",
+            {
+                "fields": ("lat_pin", "lon_pin", "poligon", "versi"),
+            },
+        ),
+    )
+
+    @admin.display(description="Durasi diam minimum", ordering="durasi_minimum_detik")
+    def durasi_diam(self, obj):
+        detik = obj.durasi_minimum_detik
+        if detik >= 60 and detik % 60 == 0:
+            return f"{detik // 60} menit ({detik} dtk)"
+        if detik >= 60:
+            return f"{detik // 60} mnt {detik % 60} dtk ({detik} dtk)"
+        return f"{detik} detik"
 
     @admin.display(description="Status", ordering="aktif")
     def status(self, obj):
         return pil_status(obj.aktif)
+
+    def panel_kartu(self, request):
+        qs = AreaOperasi.objects
+        total = qs.count()
+        muat = qs.filter(jenis=AreaOperasi.Jenis.MUAT, aktif=True).count()
+        bongkar = qs.filter(jenis=AreaOperasi.Jenis.BONGKAR, aktif=True).count()
+        aktif = qs.filter(aktif=True).count()
+        return [
+            kartu("Total area", total, "Terdaftar di data master."),
+            kartu("Area muat", muat, "Titik pemuatan aktif."),
+            kartu("Area bongkar", bongkar, "Titik pembongkaran aktif."),
+            kartu("Aktif", aktif, "Digunakan menghitung ritase."),
+        ]
+
+    def save_model(self, request, obj, form, change):
+        if change and "versi" not in form.changed_data and form.changed_data:
+            obj.versi = (obj.versi or 1) + 1
+        super().save_model(request, obj, form, change)
 
     def panel_tab(self, request):
         return opsi_status()

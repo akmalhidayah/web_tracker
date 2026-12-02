@@ -9,8 +9,8 @@ from django.utils import timezone
 
 from .data_contoh import WAKTU_CONTOH
 from .models import (
-    AksesVendor, Ekspeditur, LaporanHarianEkspeditur, PenugasanTruk, Pengemudi,
-    RitasePerjalanan, SesiShift, TitikGps, Truk,
+    AksesVendor, AreaOperasi, Ekspeditur, KejadianPerangkat, LaporanHarianEkspeditur,
+    PenugasanTruk, Pengemudi, RitasePerjalanan, SesiShift, TitikGps, Truk,
 )
 
 
@@ -583,3 +583,64 @@ class DashboardVendorTests(TestCase):
         vendor.refresh_from_db()
         self.assertTrue(vendor.is_superuser and vendor.is_staff)
         self.assertFalse(AksesVendor.objects.filter(pengguna=vendor).exists())
+
+    def test_menu_area_operasi_admin_dan_peringatan_lokasi_palsu(self):
+        area = AreaOperasi.objects.create(
+            kode="muat-uji",
+            nama="Area Muat Uji",
+            jenis=AreaOperasi.Jenis.MUAT,
+            lat_pin=-4.7849,
+            lon_pin=119.6192,
+            poligon=[[-4.785, 119.618], [-4.785, 119.620], [-4.784, 119.619]],
+            durasi_minimum_detik=120,
+            versi=1,
+            aktif=True,
+        )
+        self.client.force_login(self.admin)
+        url_area = reverse("admin:monitoring_areaoperasi_changelist")
+        monitoring = self.client.get(reverse("monitoring:monitoring"))
+        self.assertContains(monitoring, f'href="{url_area}" title="Area Operasi"')
+
+        daftar_area = self.client.get(url_area)
+        self.assertEqual(daftar_area.status_code, 200)
+        self.assertContains(daftar_area, "Area Muat Uji")
+        self.assertContains(daftar_area, "2 menit (120 dtk)")
+
+        sopir = Pengemudi.objects.create(nama="Sopir Uji", ekspeditur=self.ekspeditur)
+        truk = Truk.objects.get(nomor="UJI-01")
+        mulai = timezone.now() - timedelta(minutes=30)
+        sesi = SesiShift.objects.create(
+            kode="shf_mock_uji",
+            pengemudi=sopir,
+            truk=truk,
+            ekspeditur=self.ekspeditur,
+            instalasi=uuid4(),
+            mulai=mulai,
+            selesai=mulai + timedelta(minutes=20),
+            cara_selesai=SesiShift.CaraSelesai.MANUAL,
+            perlu_dicek=True,
+        )
+        KejadianPerangkat.objects.create(
+            sesi=sesi,
+            waktu=mulai + timedelta(minutes=5),
+            jenis=KejadianPerangkat.Jenis.LOKASI_PALSU,
+        )
+        KejadianPerangkat.objects.create(
+            sesi=sesi,
+            waktu=mulai + timedelta(minutes=2),
+            jenis=KejadianPerangkat.Jenis.OPSI_PENGEMBANG,
+        )
+
+        notif = self.client.get(reverse("monitoring:pemberitahuan")).json()["item"]
+        judul_notif = [item["judul"] for item in notif]
+        self.assertIn("Lokasi palsu terdeteksi · UJI-01", judul_notif)
+        self.assertIn("Opsi pengembang aktif · UJI-01", judul_notif)
+
+        detail = self.client.get(reverse("monitoring:detail_sesi_armada", args=[sesi.kode]))
+        self.assertContains(detail, "Terdeteksi penggunaan lokasi palsu (Fake GPS)")
+
+        # Vendor lain tidak boleh melihat peringatan keamanan ekspeditur pertama.
+        self.client.force_login(self.vendor_lain)
+        notif_lain = self.client.get(reverse("monitoring:pemberitahuan")).json()["item"]
+        self.assertFalse(any("UJI-01" in item["judul"] for item in notif_lain))
+        self.assertEqual(area.versi, 1)

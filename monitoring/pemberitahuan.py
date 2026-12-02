@@ -5,7 +5,7 @@ from django.utils import timezone
 from django.utils.timezone import localtime
 
 from .akun import ekspeditur_akun
-from .models import LaporanHarianEkspeditur, SesiShift
+from .models import KejadianPerangkat, LaporanHarianEkspeditur, SesiShift
 
 
 BULAN_SINGKAT = (
@@ -72,6 +72,53 @@ def ambil_pemberitahuan(pengguna, batas=15, sekarang=None):
                 "waktu": _format_waktu(mulai_lokal, hari_ini),
                 "ts": int(sesi.mulai.timestamp() * 1000),
                 "url": url_monitoring,
+            }
+        )
+
+    kejadian_qs = (
+        KejadianPerangkat.objects.filter(
+            sesi__simulasi=False,
+            waktu__lte=waktu_acuan,
+            jenis__in=(
+                KejadianPerangkat.Jenis.LOKASI_PALSU,
+                KejadianPerangkat.Jenis.OPSI_PENGEMBANG,
+            ),
+        )
+        .select_related("sesi__truk", "sesi__pengemudi", "sesi__ekspeditur")
+        .order_by("-waktu", "-pk")
+    )
+    if not adalah_admin:
+        kejadian_qs = kejadian_qs.filter(sesi__ekspeditur=ekspeditur)
+
+    for kej in kejadian_qs[:batas]:
+        sesi = kej.sesi
+        waktu_lokal = localtime(kej.waktu, zona)
+        url_tujuan = (
+            url_monitoring
+            if sesi.selesai is None
+            else reverse("monitoring:laporan_armada")
+        )
+        if kej.jenis == KejadianPerangkat.Jenis.LOKASI_PALSU:
+            judul = f"Lokasi palsu terdeteksi · {sesi.truk.nomor}"
+            pesan = (
+                f"{sesi.pengemudi.nama} ({sesi.ekspeditur.nama_singkat}) "
+                "terdeteksi memakai aplikasi lokasi palsu (Fake GPS)."
+            )
+        else:
+            judul = f"Opsi pengembang aktif · {sesi.truk.nomor}"
+            pesan = (
+                f"HP {sesi.pengemudi.nama} ({sesi.ekspeditur.nama_singkat}) "
+                "mengaktifkan fitur Opsi Pengembang saat shift."
+            )
+        item_gabungan.append(
+            {
+                "id": f"keamanan:{kej.pk}",
+                "jenis": "pengingat",
+                "judul": judul,
+                "pesan": pesan,
+                "waktu": _format_waktu(waktu_lokal, hari_ini),
+                "ts": int(kej.waktu.timestamp() * 1000),
+                "url": url_tujuan,
             }
         )
 

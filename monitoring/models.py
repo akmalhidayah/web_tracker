@@ -240,6 +240,8 @@ class KejadianPerangkat(models.Model):
         IZIN_DICABUT = "permission_revoked", "Izin lokasi dicabut"
         BATERAI_RENDAH = "low_battery", "Baterai rendah"
         BOOT = "boot", "Perangkat menyala ulang"
+        OPSI_PENGEMBANG = "dev_options_on", "Opsi pengembang aktif"
+        LOKASI_PALSU = "mock_location", "Lokasi palsu (Fake GPS)"
 
     sesi = models.ForeignKey(SesiShift, on_delete=models.CASCADE, related_name="kejadian")
     waktu = models.DateTimeField()

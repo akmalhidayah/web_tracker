@@ -21,7 +21,11 @@
 {% if sesi.perlu_dicek or jejak.jumlah_jeda %}
   <p class="sesi-detail-peringatan">
     <strong>Perlu dicek.</strong>
-    {% if jejak.jumlah_jeda %}
+    {% if ada_lokasi_palsu %}
+      Terdeteksi penggunaan lokasi palsu (Fake GPS) pada perangkat selama sesi ini.
+    {% elif ada_opsi_pengembang %}
+      Fitur Opsi Pengembang aktif pada perangkat selama sesi ini.
+    {% elif jejak.jumlah_jeda %}
       Jejak GPS terputus di {{ jejak.jumlah_jeda }} bagian.
     {% else %}
       Sistem menandai data sesi ini untuk diperiksa.

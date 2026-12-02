@@ -672,6 +672,8 @@ def simpan_paket_telemetri(
                 in (
                     KejadianPerangkat.Jenis.GPS_MATI,
                     KejadianPerangkat.Jenis.IZIN_DICABUT,
+                    KejadianPerangkat.Jenis.OPSI_PENGEMBANG,
+                    KejadianPerangkat.Jenis.LOKASI_PALSU,
                 )
                 for item in kejadian
             )
@@ -744,6 +746,8 @@ def simpan_paket_telemetri(
                 jenis__in=(
                     KejadianPerangkat.Jenis.GPS_MATI,
                     KejadianPerangkat.Jenis.IZIN_DICABUT,
+                    KejadianPerangkat.Jenis.OPSI_PENGEMBANG,
+                    KejadianPerangkat.Jenis.LOKASI_PALSU,
                 )
             ).exists()
             _rekonsiliasi_ritase_penuh(sesi, semua_ritase)

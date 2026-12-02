@@ -368,6 +368,7 @@ def detail_sesi_armada(request, kode):
         sesi_query = sesi_query.filter(ekspeditur=ekspeditur)
     sesi = get_object_or_404(sesi_query, kode=kode)
     jejak = jejak_gps_sesi(sesi)
+    jenis_kejadian = set(sesi.kejadian.values_list("jenis", flat=True))
     return render(
         request,
         "monitoring/partials/detail_sesi_armada.html",
@@ -376,6 +377,8 @@ def detail_sesi_armada(request, kode):
             "ringkasan": ringkasan_sesi_shift(sesi),
             "jejak": jejak,
             "ritase": sesi.daftar_ritase.all(),
+            "ada_lokasi_palsu": "mock_location" in jenis_kejadian,
+            "ada_opsi_pengembang": "dev_options_on" in jenis_kejadian,
         },
     )
 
