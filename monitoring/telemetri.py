@@ -158,6 +158,16 @@ def konfigurasi_telemetri(daftar_area=None):
         },
         "area_version": versi_area,
         "route_version": VERSI_RUTE,
+        "areas": [
+            {
+                "jenis": item.jenis,
+                "nama": item.nama,
+                "poligon": item.poligon,
+                "durasi_minimum_detik": int(item.durasi_minimum_detik),
+            }
+            for item in area
+            if item.jenis in (AreaOperasi.Jenis.MUAT, AreaOperasi.Jenis.BONGKAR)
+        ],
     }
 
 
@@ -336,6 +346,7 @@ def _state_mesin_awal():
         "perlu_dicek": False,
         "terakhir_waktu": None,
         "ack_seq": -1,
+        "pemuatan_terakhir_ms": None,
     }
 
 
@@ -356,6 +367,7 @@ def _serialisasi_state_mesin(state):
             state["terakhir_waktu"].isoformat() if state["terakhir_waktu"] else None
         ),
         "ack_seq": int(state["ack_seq"]),
+        "pemuatan_terakhir_ms": state["pemuatan_terakhir_ms"],
     }
 
 
@@ -381,6 +393,7 @@ def _urai_state_mesin(mentah):
         "perlu_dicek": bool(mentah.get("perlu_dicek", False)),
         "terakhir_waktu": urai_waktu(mentah.get("terakhir_waktu")),
         "ack_seq": int(mentah.get("ack_seq", -1)),
+        "pemuatan_terakhir_ms": mentah.get("pemuatan_terakhir_ms"),
     }
 
 
@@ -401,6 +414,7 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None):
     perlu_dicek = state["perlu_dicek"]
     terakhir_waktu = state["terakhir_waktu"]
     ack_seq = state["ack_seq"]
+    pemuatan_terakhir_ms = state["pemuatan_terakhir_ms"]
     ritase_sah = []
 
     for titik in daftar_titik:
@@ -497,6 +511,7 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None):
             if valid:
                 tahap = TahapPerjalanan.BERMUATAN
                 siklus_muat = (masuk_area, titik.waktu_gps)
+                pemuatan_terakhir_ms = int(titik.waktu_gps.timestamp() * 1000)
             else:
                 tahap = TahapPerjalanan.KOSONG
                 siklus_muat = None
@@ -532,6 +547,7 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None):
         "perlu_dicek": perlu_dicek,
         "terakhir_waktu": terakhir_waktu,
         "ack_seq": ack_seq,
+        "pemuatan_terakhir_ms": pemuatan_terakhir_ms,
     }
     return state_akhir, ritase_sah
 
@@ -687,6 +703,7 @@ def simpan_paket_telemetri(
                 {
                     "session_id": sesi.kode,
                     "ack_seq": sesi.ack_seq,
+                    "pemuatan_terakhir_ms": (sesi.state_mesin or {}).get("pemuatan_terakhir_ms"),
                     "status": sesi.tahap,
                     "ritase": sesi.ritase,
                     "perlu_dicek": sesi.perlu_dicek,
@@ -806,6 +823,7 @@ def simpan_paket_telemetri(
         balasan = {
             "session_id": sesi.kode,
             "ack_seq": sesi.ack_seq,
+            "pemuatan_terakhir_ms": state_akhir["pemuatan_terakhir_ms"],
             "status": sesi.tahap,
             "ritase": sesi.ritase,
             "perlu_dicek": sesi.perlu_dicek,

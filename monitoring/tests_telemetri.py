@@ -92,6 +92,7 @@ class TelemetriDanShiftTests(TestCase):
         data_mulai = mulai.json()
         kode_sesi = data_mulai["session_id"]
         self.assertIn("record_moving_s", data_mulai["config"])
+        self.assertEqual({a["jenis"] for a in data_mulai["areas"]}, {"muat", "bongkar"})
 
         # Idempoten untuk sopir dan truk yang sama, tetapi blok truk berbeda / sopir lain.
         self.assertEqual(
@@ -148,6 +149,11 @@ class TelemetriDanShiftTests(TestCase):
             self.assertEqual(balasan.status_code, 200)
             isi = balasan.json()
             self.assertEqual(isi["ack_seq"], 8)
+            self.assertEqual(
+                isi["pemuatan_terakhir_ms"],
+                int((awal + timedelta(seconds=90)).timestamp() * 1000),
+            )
+            self.assertEqual(isi["areas"], data_mulai["areas"])
             self.assertEqual(isi["ritase"], 1)
             self.assertEqual(isi["status"], "kosong")
 
