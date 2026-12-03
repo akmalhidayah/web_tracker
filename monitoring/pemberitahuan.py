@@ -102,13 +102,13 @@ def ambil_pemberitahuan(pengguna, batas=15, sekarang=None):
             judul = f"Lokasi palsu terdeteksi · {sesi.truk.nomor}"
             pesan = (
                 f"{sesi.pengemudi.nama} ({sesi.ekspeditur.nama_singkat}) "
-                "terdeteksi memakai aplikasi lokasi palsu (Fake GPS)."
+                "terdeteksi memakai Fake GPS · sesi dihentikan paksa."
             )
         else:
             judul = f"Opsi pengembang aktif · {sesi.truk.nomor}"
             pesan = (
                 f"HP {sesi.pengemudi.nama} ({sesi.ekspeditur.nama_singkat}) "
-                "mengaktifkan fitur Opsi Pengembang saat shift."
+                "mengaktifkan Opsi Pengembang · sesi dihentikan paksa."
             )
         item_gabungan.append(
             {
