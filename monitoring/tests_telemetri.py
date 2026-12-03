@@ -15,6 +15,7 @@ from .akun_sopir import VERSI_PERSETUJUAN_SOPIR, atur_pin, simpan_penugasan
 from .data_contoh import AREA, RUTE
 from .models import (
     AksesVendor,
+    AreaOperasi,
     Ekspeditur,
     KejadianPerangkat,
     Pengemudi,
@@ -79,6 +80,37 @@ class TelemetriDanShiftTests(TestCase):
             content_type="application/json",
             HTTP_AUTHORIZATION=f"Bearer {token}",
         )
+
+    def test_area_yang_dinonaktifkan_tidak_muncul_lagi_di_mulai_shift_dan_ack(self):
+        token = self.masuk_sopir()
+        mulai = self.kirim("api_mulai_shift_sopir", token, truk_id=self.truk1.pk)
+        self.assertEqual(mulai.status_code, 201)
+        self.assertTrue(mulai.json()["areas"])
+
+        AreaOperasi.objects.update(aktif=False)
+        kode_sesi = mulai.json()["session_id"]
+        lanjut = self.kirim("api_mulai_shift_sopir", token, truk_id=self.truk1.pk)
+        self.assertEqual(lanjut.status_code, 200)
+        self.assertEqual(lanjut.json()["areas"], [])
+
+        titik_muat_bawaan = RUTE[0]
+        ack = self.kirim(
+            "api_kirim_titik_sopir",
+            token,
+            session_id=kode_sesi,
+            truck_id=self.truk1.pk,
+            points=[{
+                "seq": 0,
+                "t": timezone.now().isoformat(),
+                "lat": titik_muat_bawaan[0],
+                "lon": titik_muat_bawaan[1],
+                "acc": 5,
+                "spd": 0,
+            }],
+        )
+        self.assertEqual(ack.status_code, 200)
+        self.assertEqual(ack.json()["areas"], [])
+        self.assertEqual(ack.json()["status"], "kosong")
 
     def test_alur_shift_ritase_idempoten_dan_cakupan_monitoring(self):
         token1 = self.masuk_sopir("081234567891")

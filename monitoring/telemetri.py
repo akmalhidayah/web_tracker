@@ -142,7 +142,7 @@ def pastikan_area_bawaan():
 
 def ambil_area_aktif():
     tersimpan = list(AreaOperasi.objects.filter(aktif=True))
-    if tersimpan:
+    if tersimpan or AreaOperasi.objects.exists():
         return tersimpan
     return list(AREA_BAWAAN)
 
@@ -885,7 +885,7 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
             }
             for item in area_aktif
             if item.jenis in (AreaOperasi.Jenis.MUAT, AreaOperasi.Jenis.BONGKAR)
-        ] or AREA
+        ]
 
     daftar_truk = []
     total_per_vendor = {}
