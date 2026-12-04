@@ -2,6 +2,7 @@
 {% load aset %}
 
 {% block judul %}Laporan Armada | Tracker Tonasa{% endblock %}
+{% block kelas_konten %}fleet-report-main{% endblock %}
 
 {% block aset %}
   {% if kartu_armada %}
@@ -146,44 +147,22 @@
                   data-detail-sesi="{% url 'monitoring:detail_sesi_armada' item.kode %}"
                 {% endif %}
                 aria-haspopup="dialog"
+                title="{{ item.nomor }} · {{ item.ekspeditur }} · {% if item.aktif %}Aktif sejak {{ item.mulai|date:'H:i' }} WITA ({{ item.ritase }} Rit){% else %}{{ item.ritase }} Rit ({{ item.estimasi_muatan }} ton) · {{ item.mulai|date:'H:i' }}–{{ item.selesai|date:'H:i' }} WITA{% endif %}"
                 aria-label="Lihat detail sesi {{ item.nomor }}{% if item.aktif %}, sedang aktif sejak {{ item.mulai|date:'H:i' }} WITA{% else %}, {{ item.mulai|date:'H:i' }} sampai {{ item.selesai|date:'H:i' }} WITA{% endif %}"
               >
-                <span class="fleet-unit-top">
-                  <span class="fleet-unit-identity">
-                    <span class="fleet-unit-icon" aria-hidden="true">
-                      {% include 'monitoring/partials/ikon.html' with ikon='truk' only %}
-                      {% if item.aktif %}<span class="fleet-unit-live-dot"></span>{% endif %}
-                    </span>
-                    <strong class="fleet-unit-code">{{ item.nomor }}</strong>
-                  </span>
-                  <span class="fleet-unit-info" aria-hidden="true">
-                    {% include 'monitoring/partials/ikon.html' with ikon='info' only %}
-                  </span>
+                <span class="fleet-unit-icon" aria-hidden="true">
+                  {% include 'monitoring/partials/ikon.html' with ikon='truk' only %}
+                  {% if item.aktif %}<span class="fleet-unit-live-dot"></span>{% endif %}
                 </span>
-
-                {% if not ekspeditur and not filter_ekspeditur %}
-                  <span class="fleet-unit-vendor">{{ item.ekspeditur }}</span>
+                <strong class="fleet-unit-code">{{ item.nomor }}</strong>
+                <span class="fleet-unit-info" aria-hidden="true">
+                  {% include 'monitoring/partials/ikon.html' with ikon='info' only %}
+                </span>
+                {% if item.aktif %}
+                  <time class="visually-hidden" datetime="{{ item.mulai|date:'c' }}">{{ item.mulai|date:'H:i' }}</time>
+                {% else %}
+                  <time class="visually-hidden" datetime="{{ item.selesai|date:'c' }}">{{ item.selesai|date:'H:i' }}</time>
                 {% endif %}
-
-                <span class="fleet-unit-bottom">
-                  {% if item.aktif %}
-                    {% if item.ritase %}
-                      <span class="fleet-unit-stat">{{ item.ritase }} Rit · {{ item.estimasi_muatan }} ton</span>
-                    {% endif %}
-                    <span class="fleet-unit-time">
-                      Mulai <time datetime="{{ item.mulai|date:'c' }}">{{ item.mulai|date:'H:i' }}</time> WITA · {{ item.durasi }}
-                    </span>
-                  {% else %}
-                    {% if item.ritase %}
-                      <span class="fleet-unit-stat">{{ item.ritase }} Rit · {{ item.estimasi_muatan }} ton</span>
-                    {% else %}
-                      <span class="fleet-unit-stat is-nol">0 Rit · {{ item.durasi }}</span>
-                    {% endif %}
-                    <span class="fleet-unit-time">
-                      <time datetime="{{ item.mulai|date:'c' }}">{{ item.mulai|date:'H:i' }}</time>–<time datetime="{{ item.selesai|date:'c' }}">{{ item.selesai|date:'H:i' }}{% if item.lintas_hari %} ({{ item.selesai|date:'j M' }}){% endif %}</time>{% if item.ritase %} · {{ item.durasi }}{% endif %}
-                    </span>
-                  {% endif %}
-                </span>
               </button>
             {% endfor %}
           </div>

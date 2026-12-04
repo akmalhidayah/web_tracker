@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Boxes, Calendar, ChevronDown, ChevronRight, ChevronUp, Cloud, CloudLightning, CloudRain, Globe, LocateFixed, Maximize, Minimize, PanelRightClose, PanelRightOpen, Route, Search, Sun, TriangleAlert, Truck, X } from "lucide-react";
+import { Boxes, Calendar, ChevronDown, ChevronRight, ChevronUp, LocateFixed, Maximize, Minimize, PanelRightClose, PanelRightOpen, Route, Search, TriangleAlert, Truck, X } from "lucide-react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
@@ -151,11 +151,38 @@ function JamPeta() {
   );
 }
 
-function ikonKategoriCuaca(kategori) {
-  if (kategori === "petir") return CloudLightning;
-  if (kategori === "hujan" || kategori === "hujan_lebat" || kategori === "gerimis") return CloudRain;
-  if (kategori === "cerah") return Sun;
-  return Cloud;
+function IkonCuacaMini({ kategori }) {
+  if (kategori === "cerah") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="12" cy="12" r="5.2" fill="#fbbf24" />
+        <path d="M12 2.5v2.3M12 19.2v2.3M4.9 4.9l1.6 1.6M17.5 17.5l1.6 1.6M2.5 12h2.3M19.2 12h2.3M4.9 19.1l1.6-1.6M17.5 6.5l1.6-1.6" stroke="#f59e0b" strokeWidth="2" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (kategori === "petir") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <path d="M7.2 15.5h9.8a3.6 3.6 0 0 0 .4-7.2A5.2 5.2 0 0 0 7.3 7a4.1 4.1 0 0 0-.1 8.5Z" fill="#94a3b8" />
+        <path d="m12.6 12.5-2.1 3.8h2.2l-1.1 3.7 3.5-4.7h-2.2l1.2-2.8Z" fill="#f59e0b" />
+      </svg>
+    );
+  }
+  if (kategori === "hujan" || kategori === "hujan_lebat" || kategori === "gerimis") {
+    return (
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+        <circle cx="8" cy="7.5" r="3.4" fill="#fbbf24" />
+        <path d="M7.6 16h9.6a3.4 3.4 0 0 0 .3-6.8A4.8 4.8 0 0 0 8.2 8a3.8 3.8 0 0 0-.6 8Z" fill="#cbd5e1" />
+        <path d="m8.8 18.2-1 2.2M12.4 18.2l-1 2.2M16 18.2l-1 2.2" stroke="#38bdf8" strokeWidth="1.9" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <circle cx="8.2" cy="8.5" r="3.6" fill="#fbbf24" />
+      <path d="M7.8 17.5h9.6a3.5 3.5 0 0 0 .3-7A5 5 0 0 0 8.3 9.2a3.9 3.9 0 0 0-.5 8.3Z" fill="#cbd5e1" />
+    </svg>
+  );
 }
 
 function LencanaCuacaRute({ cuaca }) {
@@ -188,7 +215,6 @@ function LencanaCuacaRute({ cuaca }) {
       : bongkar.kategori.includes("hujan") || bongkar.kategori === "gerimis" || bongkar.kategori === "petir"
         ? bongkar.kategori
         : muat.kategori;
-  const IkonCuaca = ikonKategoriCuaca(kategoriUtama);
 
   return (
     <details className="map-weather-menu" ref={menuRef}>
@@ -196,7 +222,7 @@ function LencanaCuacaRute({ cuaca }) {
         className={`map-weather-pill is-${tingkat}`}
         title="Lihat rincian cuaca koridor Tambang Tonasa & Dermaga Biringkassi"
       >
-        <IkonCuaca size={14} aria-hidden="true" />
+        <IkonCuacaMini kategori={kategoriUtama} />
         <span>Tambang {muat.suhu_c}° · Dermaga {bongkar.suhu_c}°</span>
       </summary>
       <div className="map-weather-popover" role="region" aria-label="Cuaca koridor rute hauling">
@@ -249,8 +275,10 @@ function KalenderPeta({ tanggal, tanggalPeta, hariIni, pilihTanggal, operasional
               {sedangLive ? "SIMULASI" : `RIWAYAT · ${TANGGAL_SINGKAT_WITA.format(new Date(`${tanggal}T00:00:00Z`))}`}
             </span>
           )}
-          <JamPeta />
-          <LencanaCuacaRute cuaca={cuaca} />
+          <div className="map-clock-stack">
+            <JamPeta />
+            <LencanaCuacaRute cuaca={cuaca} />
+          </div>
         </div>
         {children}
       </div>
@@ -943,8 +971,7 @@ function PetaArmada({ data, semuaTruk, ekspeditur, truk, terpilih, pilihTruk, mo
                 onClick={() => pilihGayaPeta("satelit")}
                 title="Citra satelit udara tambang & pelabuhan"
               >
-                <Globe size={13} aria-hidden="true" />
-                <span>Satelit</span>
+                Satelit
               </button>
             </div>
             <button
