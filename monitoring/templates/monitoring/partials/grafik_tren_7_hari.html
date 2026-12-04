@@ -1,0 +1,62 @@
+<div class="panel-heading trend-heading">
+  <div>
+    <h2 id="judul-tren-mingguan">Tren produksi 7 hari terakhir</h2>
+    <p class="trend-subtitle">
+      Akumulasi 7 hari: <strong>{{ tren.total_volume_str }} ton</strong> · <strong>{{ tren.total_ritase }} ritase</strong>
+      {% if tren.ada_estimasi_gps %}<span>· Batang bergaris putus memakai estimasi GPS sementara</span>{% endif %}
+    </p>
+  </div>
+  <div class="trend-heading-right">
+    {% if tren.label_delta %}
+      <span class="trend-delta is-{{ tren.nada_delta }}">{{ tren.label_delta }}</span>
+    {% endif %}
+    <ul class="report-chart-legend" aria-label="Legenda tren 7 hari">
+      <li><span class="swatch-operasi" aria-hidden="true"></span>Volume (ton)</li>
+      <li><span class="swatch-ritase" aria-hidden="true"></span>Ritase (ret)</li>
+    </ul>
+  </div>
+</div>
+
+<div class="report-plot trend-plot" role="region" aria-labelledby="judul-tren-mingguan" tabindex="0"
+  style="--plot-min-width: {{ tren.lebar_minimum }}px">
+  <svg viewBox="0 0 {{ tren.lebar }} 192" role="img"
+    aria-label="Tren volume pengiriman dan ritase selama 7 hari terakhir">
+    <line x1="24" y1="152" x2="{{ tren.lebar|add:'-24' }}" y2="152" stroke="#e1e5eb" stroke-width="1"/>
+    {% for item in tren.titik %}
+      <g>
+        <title>{{ item.label }} · {{ item.vol_label }} ton · {{ item.ritase }} ritase{% if item.estimasi_gps %} (estimasi GPS){% endif %}</title>
+        {% if item.aktif %}
+          <rect x="{{ item.x|add:'-28' }}" y="12" width="56" height="170" rx="10" fill="#f5f2fc"/>
+        {% endif %}
+        {% if item.batang_tinggi %}
+          <rect
+            class="trend-bar{% if item.estimasi_gps %} is-gps{% endif %}{% if item.aktif %} is-active{% endif %}"
+            x="{{ item.batang_x }}"
+            y="{{ item.batang_y }}"
+            width="36"
+            height="{{ item.batang_tinggi }}"
+            rx="6"
+          />
+          <text
+            class="chart-value{% if item.vol_di_dalam and not item.estimasi_gps %} chart-value-on-blue{% endif %}"
+            x="{{ item.x }}"
+            y="{{ item.vol_label_y }}"
+            text-anchor="middle"
+          >{{ item.vol_label }}</text>
+        {% endif %}
+        <a href="{% url 'monitoring:laporan' %}?tanggal={{ item.iso }}">
+          <text class="chart-category{% if item.aktif %} is-selected-day{% endif %}" x="{{ item.x }}" y="172" text-anchor="middle">{{ item.label }}</text>
+        </a>
+      </g>
+    {% endfor %}
+    <polyline class="chart-trip-line" points="{{ tren.garis_ritase }}"/>
+    {% for item in tren.titik %}
+      <circle class="chart-trip-dot" cx="{{ item.x }}" cy="{{ item.rit_y }}" r="3.5">
+        <title>{{ item.label }} · {{ item.ritase }} ritase</title>
+      </circle>
+      {% if item.ritase %}
+        <text class="chart-trip-value" x="{{ item.x }}" y="{{ item.rit_label_y }}" text-anchor="middle">{{ item.ritase }}</text>
+      {% endif %}
+    {% endfor %}
+  </svg>
+</div>

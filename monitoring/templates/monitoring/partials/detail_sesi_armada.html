@@ -18,6 +18,12 @@
   <div><dt>Estimasi muatan</dt><dd>{{ ringkasan.estimasi_muatan }} ton</dd></div>
 </dl>
 
+{% if p2h_layak %}
+  <p class="sesi-detail-p2h">
+    <strong>✓ Pemeriksaan K3 (P2H) terverifikasi.</strong> Pengemudi mengonfirmasi kelayakan rem, ban, lampu, dan terpal sebelum jalan.
+  </p>
+{% endif %}
+
 {% if sesi.perlu_dicek or jejak.jumlah_jeda %}
   <p class="sesi-detail-peringatan">
     <strong>Perlu dicek.</strong>

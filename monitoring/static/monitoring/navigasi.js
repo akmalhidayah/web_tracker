@@ -238,4 +238,39 @@
     if (sidebar.contains(document.activeElement)) tombol.focus({ preventScroll: true });
     tampilkan(false);
   });
+
+  const tombolIsiGps = document.querySelector('[data-isi-otomatis-gps]');
+  if (tombolIsiGps) {
+    tombolIsiGps.addEventListener('click', () => {
+      const form = document.querySelector('.report-entry-form');
+      if (!form) return;
+      const operasi = Math.max(0, Number(tombolIsiGps.dataset.operasi) || 0);
+      const ready = Math.max(operasi, Number(tombolIsiGps.dataset.ready) || 0);
+      const ritase = Math.max(0, Number(tombolIsiGps.dataset.ritase) || 0);
+      const volume = Math.max(0, Number(tombolIsiGps.dataset.volume) || 0);
+
+      const aturNilai = (nama, nilai, hanyaJikaKosong = false) => {
+        const input = form.querySelector(`[name="${nama}"]`);
+        if (!input) return;
+        if (hanyaJikaKosong && input.value.trim() !== '') return;
+        input.value = String(nilai);
+        input.classList.add('is-autofilled');
+        window.setTimeout(() => input.classList.remove('is-autofilled'), 1200);
+      };
+
+      aturNilai('ready', ready);
+      aturNilai('operasi', operasi);
+      aturNilai('ritase', ritase);
+      aturNilai('volume', volume);
+      aturNilai('target_operasi', ready, true);
+      aturNilai('target_ritase', ritase, true);
+      aturNilai('target_volume', volume, true);
+
+      const status = document.querySelector('[data-status-isi-gps]');
+      if (status) {
+        status.textContent = 'Angka rekap GPS berhasil disalin ke formulir.';
+        status.hidden = false;
+      }
+    });
+  }
 })();

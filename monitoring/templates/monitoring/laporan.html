@@ -25,6 +25,11 @@
 
 {% block konten %}
   {% for message in messages %}<p class="profile-notice" role="status">{{ message }}</p>{% endfor %}
+  {% if tren_mingguan %}
+    <section class="panel trend-panel" aria-labelledby="judul-tren-mingguan">
+      {% include 'monitoring/partials/grafik_tren_7_hari.html' with tren=tren_mingguan only %}
+    </section>
+  {% endif %}
   {% if baris %}
   <div class="report-visuals">
     <section class="panel report-chart" aria-labelledby="judul-grafik-armada">

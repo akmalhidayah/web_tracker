@@ -977,6 +977,7 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
                 "nomor": unit.nomor,
                 "ekspeditur": kode_vendor,
                 "posisi": None,
+                "kecepatanKmh": None,
                 "pengemudi": nama_sopir,
                 "fotoPengemudi": foto_sopir,
                 "sesiAktif": sedang_aktif,
@@ -993,6 +994,7 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
                 "tahap": st.tahap,
                 "posisi": [st.lat, st.lon],
                 "arah": st.arah,
+                "kecepatanKmh": round(max(0.0, float(st.kecepatan or 0.0)) * 3.6, 1),
                 "ritase": st.ritase_sesi,
                 "baterai": st.baterai,
                 "terakhir": localtime(st.waktu_gps).isoformat(),
@@ -1097,6 +1099,45 @@ def jejak_gps_sesi(sesi):
     }
 
 
+def jejak_singkat_truk_aktif(nomor, ekspeditur=None, durasi_menit=25, batas_titik=120):
+    sekarang = timezone.now()
+    tutup_sesi_kedaluwarsa(sekarang)
+    sesi_qs = SesiShift.objects.filter(
+        simulasi=False,
+        selesai__isnull=True,
+        truk__nomor=nomor,
+        truk__aktif=True,
+        truk__ekspeditur__aktif=True,
+    )
+    if ekspeditur is not None:
+        sesi_qs = sesi_qs.filter(ekspeditur=ekspeditur)
+    sesi = sesi_qs.first()
+    if sesi is None:
+        return []
+
+    batas_waktu = sekarang - timedelta(minutes=durasi_menit)
+    mentah = list(
+        sesi.titik_gps.filter(kualitas_buruk=False, waktu_gps__gte=batas_waktu)
+        .order_by("waktu_gps", "seq")
+        .values_list("lat", "lon")
+    )
+    if len(mentah) < 2:
+        terbaru = list(
+            sesi.titik_gps.filter(kualitas_buruk=False)
+            .order_by("-waktu_gps", "-seq")
+            .values_list("lat", "lon")[:20]
+        )
+        mentah = list(reversed(terbaru))
+
+    jml = len(mentah)
+    if jml <= batas_titik:
+        terpilih = mentah
+    else:
+        langkah = (jml - 1) / (batas_titik - 1)
+        terpilih = [mentah[round(i * langkah)] for i in range(batas_titik)]
+    return [[round(lat, 6), round(lon, 6)] for lat, lon in terpilih]
+
+
 def sesi_shift_harian(tanggal, kode_ekspeditur=None, cari="", nama_ekspeditur=None):
     tutup_sesi_kedaluwarsa()
     zona = timezone.get_current_timezone()
@@ -1114,14 +1155,30 @@ def sesi_shift_harian(tanggal, kode_ekspeditur=None, cari="", nama_ekspeditur=No
 
     kata = cari.casefold()
     peta_nama = nama_ekspeditur or {}
-    hasil = []
+    daftar_sesi = []
     for sesi in qs:
         nama_sopir = sesi.pengemudi.nama
         nomor = sesi.truk.nomor
         if kata and kata not in nama_sopir.casefold() and kata not in nomor.casefold():
             continue
+        daftar_sesi.append(sesi)
+
+    id_sesi_p2h = (
+        set(
+            KejadianPerangkat.objects.filter(
+                sesi_id__in=[s.pk for s in daftar_sesi],
+                jenis=KejadianPerangkat.Jenis.P2H_LAYAK,
+            ).values_list("sesi_id", flat=True)
+        )
+        if daftar_sesi
+        else set()
+    )
+
+    hasil = []
+    for sesi in daftar_sesi:
         kode = sesi.ekspeditur.kode
         ringkasan = ringkasan_sesi_shift(sesi)
+        ringkasan["p2h_layak"] = sesi.pk in id_sesi_p2h
         ringkasan["ekspeditur"] = (
             peta_nama.get(kode)
             or sesi.ekspeditur.nama_singkat

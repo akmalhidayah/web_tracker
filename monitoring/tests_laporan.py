@@ -69,6 +69,8 @@ class LaporanPermanenDanRekonsiliasiTests(TestCase):
         self.assertEqual(halaman_buat.context["sistem"]["operasi"], 1)
         self.assertEqual(halaman_buat.context["sistem"]["ritase"], 2)
         self.assertEqual(halaman_buat.context["sistem"]["volume_estimasi"], 60)
+        self.assertContains(halaman_buat, "data-isi-otomatis-gps")
+        self.assertContains(halaman_buat, 'data-volume="60"')
 
         # Vendor menyimpan angka manual (ritase=3, volume=92 ton), lalu memperbaruinya menjadi ritase=4.
         isian = {
@@ -126,3 +128,12 @@ class LaporanPermanenDanRekonsiliasiTests(TestCase):
         self.assertEqual(kosong_hari_ini.context["riwayat"]["baris"], [])
         self.assertEqual(kosong_hari_ini.context["riwayat"]["terakhir_tersimpan"], kemarin)
         self.assertContains(kosong_hari_ini, f"?tanggal={kemarin.isoformat()}")
+        self.assertContains(kosong_hari_ini, "Tren produksi 7 hari terakhir")
+        self.assertEqual(kosong_hari_ini.context["tren_mingguan"]["total_volume"], 122)
+
+        # Vendor 2 tidak boleh melihat akumulasi tren 7 hari milik Vendor 1.
+        self.client.force_login(self.akun_v2)
+        hal_v2 = self.client.get(
+            reverse("monitoring:laporan"), {"tanggal": kemarin.isoformat()}
+        )
+        self.assertIsNone(hal_v2.context["tren_mingguan"])

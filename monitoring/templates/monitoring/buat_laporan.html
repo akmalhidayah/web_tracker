@@ -39,6 +39,20 @@
         <div><dt>Ritase sistem</dt><dd>{{ sistem.ritase }} <small>ret</small></dd></div>
         <div><dt>Estimasi muatan</dt><dd>{{ sistem.volume_estimasi }} <small>ton</small></dd></div>
       </dl>
+      <div class="report-autofill-wrap">
+        <button
+          type="button"
+          class="button report-autofill-btn"
+          data-isi-otomatis-gps
+          data-ready="{{ sistem.armada_aktif }}"
+          data-operasi="{{ sistem.operasi }}"
+          data-ritase="{{ sistem.ritase }}"
+          data-volume="{{ sistem.volume_estimasi }}"
+        >
+          Isi otomatis dari GPS
+        </button>
+        <small class="report-autofill-status" data-status-isi-gps role="status" aria-live="polite" hidden></small>
+      </div>
     </div>
 
     <form class="profile-form report-entry-form" method="post">

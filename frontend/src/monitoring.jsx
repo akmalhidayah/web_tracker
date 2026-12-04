@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Boxes, ChevronRight, Layers, LocateFixed, Maximize, Minimize, Route, Search, TriangleAlert, Truck, X } from "lucide-react";
+import { Boxes, ChevronRight, Layers, LocateFixed, Maximize, Minimize, PanelRightClose, PanelRightOpen, Route, Search, TriangleAlert, Truck, X } from "lucide-react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
@@ -198,11 +198,30 @@ function buatLabel(teks, kelas) {
 function buatLabelLokasi(nama, jenis) {
   const label = document.createElement("div");
   label.className = `isi-label-lokasi tone-${jenis}`;
+  const barisAtas = document.createElement("div");
+  barisAtas.className = "baris-jenis-lokasi";
+  const badge = buatLabel("0 unit", "antrean-lokasi");
+  barisAtas.append(buatLabel(STATUS[jenis], "jenis-lokasi"), badge);
   label.append(
-    buatLabel(STATUS[jenis], "jenis-lokasi"),
+    barisAtas,
     buatLabel(nama.replace(/^(Muat|Bongkar)\s*·\s*/, ""), "nama-lokasi"),
   );
-  return label;
+  return { elemen: label, badge };
+}
+
+function titikDalamPoligon(posisi, poligon) {
+  if (!Array.isArray(posisi) || !Array.isArray(poligon) || poligon.length < 3) return false;
+  const [lat, lon] = posisi;
+  let diDalam = false;
+  for (let i = 0, j = poligon.length - 1; i < poligon.length; j = i++) {
+    const [yi, xi] = poligon[i];
+    const [yj, xj] = poligon[j];
+    if ((yi > lat) !== (yj > lat)) {
+      const batasX = ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
+      if (lon < batasX) diDalam = !diDalam;
+    }
+  }
+  return diDalam;
 }
 
 function LegendaPeta({ ekspeditur, truk }) {
@@ -253,7 +272,7 @@ function LegendaPeta({ ekspeditur, truk }) {
   );
 }
 
-function PetaArmada({ data, ekspeditur, truk, terpilih, pilihTruk }) {
+function PetaArmada({ data, semuaTruk, ekspeditur, truk, terpilih, pilihTruk, modeWallboard, ubahWallboard, hariIni }) {
   const operasional = data.mode === "operasional";
   const tanggalPeta = data.waktu.slice(0, 10);
   const [tanggal, pilihTanggal] = useState(tanggalPeta);
@@ -274,6 +293,7 @@ function PetaArmada({ data, ekspeditur, truk, terpilih, pilihTruk }) {
   const nomorTerpilihSebelumnya = useRef(null);
   const sudahAutoFitNyata = useRef(false);
   const marker = useRef(new Map());
+  const badgeAreaRef = useRef([]);
   const trukBerjalan = useRef([]);
   const waktuGerak = useRef({ detik: 0 });
   const lintasan = useMemo(() => buatLintasan(data.rute), [data.rute]);
@@ -442,6 +462,7 @@ function PetaArmada({ data, ekspeditur, truk, terpilih, pilihTruk }) {
     semuaJalur.forEach((jalur) => L.polyline(jalur, { ...gambarRute, color: "#fff", weight: 8, opacity: 1 }).addTo(map));
     semuaJalur.forEach((jalur) => L.polyline(jalur, { ...gambarRute, color: "#24477b", weight: 4.5, opacity: 1 }).addTo(map));
 
+    const daftarBadgeArea = [];
     area.forEach(({ nama, jenis, posisi, poligon }) => {
       const muat = jenis === "muat";
       if (Array.isArray(poligon) && poligon.length >= 3) {
@@ -461,8 +482,10 @@ function PetaArmada({ data, ekspeditur, truk, terpilih, pilihTruk }) {
         iconSize: [26, 26],
         iconAnchor: [13, 26],
       });
+      const { elemen: labelLokasi, badge } = buatLabelLokasi(nama, jenis);
+      daftarBadgeArea.push({ jenis, poligon, badge });
       L.marker(posisi, { icon: ikon, interactive: false, keyboard: false, zIndexOffset: 150 })
-        .bindTooltip(buatLabelLokasi(nama, jenis), {
+        .bindTooltip(labelLokasi, {
           permanent: true,
           direction: muat ? "top" : "bottom",
           offset: muat ? [0, -25] : [0, 12],
@@ -470,9 +493,11 @@ function PetaArmada({ data, ekspeditur, truk, terpilih, pilihTruk }) {
         })
         .addTo(map);
     });
+    badgeAreaRef.current = daftarBadgeArea;
 
+    const layerJejak = L.layerGroup().addTo(map);
     const layerTruk = L.layerGroup().addTo(map);
-    peta.current = { map, lihatRute, layerTruk, tampilkanDetail };
+    peta.current = { map, lihatRute, layerTruk, layerJejak, tampilkanDetail };
     const observer = new ResizeObserver(() => map.invalidateSize({ debounceMoveend: true }));
     observer.observe(elemen.current);
     return () => {
@@ -613,6 +638,71 @@ function PetaArmada({ data, ekspeditur, truk, terpilih, pilihTruk }) {
   }, [lintasan, ekspeditur, truk, kurangiGerak, terpilih, data.hariIni, tanggalPeta]);
 
   useEffect(() => {
+    const sumberTruk = semuaTruk ?? truk;
+    badgeAreaRef.current.forEach(({ jenis, poligon, badge }) => {
+      let jumlah = 0;
+      for (const unit of sumberTruk) {
+        if (!unit.tampilAktif || unit.status === "terlambat" || !unit.posisi) continue;
+        const diDalam = Array.isArray(poligon) && poligon.length >= 3
+          ? titikDalamPoligon(unit.posisi, poligon)
+          : unit.status === jenis;
+        if (diDalam) jumlah += 1;
+      }
+      badge.textContent = jumlah >= 3 ? `⚠ ${jumlah} antre` : `${jumlah} unit`;
+      badge.className = `antrean-lokasi${jumlah >= 3 ? " is-padat" : jumlah > 0 ? " is-sibuk" : ""}`;
+    });
+  }, [semuaTruk, truk]);
+
+  useEffect(() => {
+    const layerJejak = peta.current?.layerJejak;
+    if (!layerJejak) return undefined;
+    layerJejak.clearLayers();
+    if (!adaPosisi || !terpilih?.nyata || !terpilih?.sesiAktif || !data.urlJejakDasar) {
+      return undefined;
+    }
+    const pengontrol = new AbortController();
+    const warnaVendor = ekspeditur[terpilih.ekspeditur]?.warna ?? "#453985";
+    window.fetch(`${data.urlJejakDasar}${encodeURIComponent(terpilih.nomor)}/`, {
+      headers: { Accept: "application/json" },
+      credentials: "same-origin",
+      cache: "no-store",
+      signal: pengontrol.signal,
+    }).then((res) => (res.ok && !res.redirected ? res.json() : null)).then((hasil) => {
+      if (pengontrol.signal.aborted || !Array.isArray(hasil?.titik)) return;
+      const titikJejak = [...hasil.titik];
+      if (Array.isArray(terpilih.posisi) && titikJejak.length > 0) {
+        const ujung = titikJejak[titikJejak.length - 1];
+        if (ujung[0] !== terpilih.posisi[0] || ujung[1] !== terpilih.posisi[1]) {
+          titikJejak.push(terpilih.posisi);
+        }
+      }
+      if (titikJejak.length < 2) return;
+      layerJejak.clearLayers();
+      L.polyline(titikJejak, {
+        interactive: false,
+        color: "#ffffff",
+        weight: 7,
+        opacity: 0.9,
+        lineCap: "round",
+        lineJoin: "round",
+      }).addTo(layerJejak);
+      L.polyline(titikJejak, {
+        interactive: false,
+        color: warnaVendor,
+        weight: 4,
+        dashArray: "7 5",
+        opacity: 0.95,
+        lineCap: "round",
+        lineJoin: "round",
+      }).addTo(layerJejak);
+    }).catch(() => {});
+    return () => {
+      pengontrol.abort();
+      layerJejak.clearLayers();
+    };
+  }, [adaPosisi, terpilih?.nomor, terpilih?.terakhir, terpilih?.sesiAktif, terpilih?.nyata, data.urlJejakDasar, ekspeditur]);
+
+  useEffect(() => {
     return gerakkanTruk(trukBerjalan.current, lintasan, waktuGerak.current, kurangiGerak);
   }, [kurangiGerak, lintasan, truk]);
 
@@ -666,6 +756,18 @@ function PetaArmada({ data, ekspeditur, truk, terpilih, pilihTruk }) {
             <button type="button" className="button map-fit-button" aria-label="Lihat seluruh rute" title="Lihat seluruh rute" disabled={!adaPosisi} onClick={() => peta.current?.lihatRute()}>
               <LocateFixed size={18} aria-hidden="true" />
             </button>
+            {ubahWallboard && !layarPenuh && (
+              <button
+                type="button"
+                className="button map-wallboard-toggle"
+                aria-pressed={Boolean(modeWallboard)}
+                aria-label={modeWallboard ? "Tampilkan daftar armada" : "Mode layar kontrol (sembunyikan daftar)"}
+                title={modeWallboard ? "Tampilkan daftar armada" : "Mode layar kontrol (sembunyikan daftar)"}
+                onClick={ubahWallboard}
+              >
+                {modeWallboard ? <PanelRightOpen size={18} aria-hidden="true" /> : <PanelRightClose size={18} aria-hidden="true" />}
+              </button>
+            )}
             <button type="button" className="button map-fullscreen-toggle" ref={tombolLayarPenuh} onClick={ubahLayarPenuh}
               aria-label={labelLayarPenuh} title={labelLayarPenuh} disabled={!adaPosisi && !layarPenuh}>
               {layarPenuh ? <Minimize size={18} aria-hidden="true" /> : <Maximize size={18} aria-hidden="true" />}
@@ -683,6 +785,11 @@ function PetaArmada({ data, ekspeditur, truk, terpilih, pilihTruk }) {
         <div className="map-frame" hidden={!adaPosisi}>
           <div ref={elemen} className="map-canvas" />
           <LegendaPeta ekspeditur={data.ekspeditur} truk={data.truk} />
+          {modeWallboard && terpilih && ekspeditur[terpilih.ekspeditur] && (
+            <div className="map-wallboard-detail">
+              <DetailTruk unit={terpilih} ekspeditur={ekspeditur[terpilih.ekspeditur]} hariIni={hariIni ?? data.hariIni ?? tanggalPeta} tutup={() => pilihTruk(null)} />
+            </div>
+          )}
           {petaDasarTidakLengkap && (
             <p className="map-message" role="status">
               Peta dasar belum lengkap. {operasional ? "Data posisi armada tetap tersedia." : "Data simulasi tetap tersedia."}
@@ -752,6 +859,12 @@ function DetailTruk({ unit, ekspeditur, hariIni, tutup }) {
         {sudahSelesai ? (
           <div><dt>Waktu sesi</dt><dd>{rentangSesi ?? "—"}</dd></div>
         ) : (
+          <div>
+            <dt>Kecepatan</dt>
+            <dd>{unit.status !== "terlambat" && unit.kecepatanKmh != null ? `${unit.kecepatanKmh} km/j` : "—"}</dd>
+          </div>
+        )}
+        {!sudahSelesai && (
           <div><dt>Baterai HP</dt><dd>{unit.baterai == null ? "—" : `${unit.baterai}%`}</dd></div>
         )}
         <div><dt>Ritase sesi</dt><dd>{unit.ritase == null ? "—" : `${unit.ritase} ret`}</dd></div>
@@ -777,9 +890,13 @@ function DetailTruk({ unit, ekspeditur, hariIni, tutup }) {
   );
 }
 
-function DaftarArmada({ ekspeditur, truk, terpilih, pilihTruk, filter, ubahFilter, cakupanVendor, hariIni }) {
+function DaftarArmada({ ekspeditur, semuaTruk, truk, terpilih, pilihTruk, filter, ubahFilter, cakupanVendor, hariIni }) {
   const daftar = useRef(null);
-  const adaFilter = Boolean(filter.cari || filter.vendor || filter.status);
+  const adaFilter = Boolean(filter.cari || filter.vendor || filter.status || filter.cepat);
+  const sumberHitung = semuaTruk ?? truk;
+  const jmlKendala = useMemo(() => sumberHitung.filter((u) => Boolean(u.kendala)).length, [sumberHitung]);
+  const jmlArea = useMemo(() => sumberHitung.filter((u) => u.status === "muat" || u.status === "bongkar").length, [sumberHitung]);
+  const jmlTerlambat = useMemo(() => sumberHitung.filter((u) => u.status === "terlambat").length, [sumberHitung]);
 
   useEffect(() => {
     const list = daftar.current;
@@ -812,10 +929,28 @@ function DaftarArmada({ ekspeditur, truk, terpilih, pilihTruk, filter, ubahFilte
               {Object.values(ekspeditur).map(({ id, singkat }) => <option key={id} value={id}>{singkat}</option>)}
             </select>
           )}
-          <select aria-label="Filter status" value={filter.status} onChange={(event) => ubahFilter({ ...filter, status: event.target.value })}>
+          <select aria-label="Filter status" value={filter.status} onChange={(event) => ubahFilter({ ...filter, status: event.target.value, cepat: "" })}>
             <option value="">Semua status</option>
             {Object.entries(STATUS).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
           </select>
+        </div>
+        <div className="quick-chips" role="group" aria-label="Filter cepat armada">
+          {[
+            { id: "", label: "Semua" },
+            { id: "kendala", label: `⚠ Kendala (${jmlKendala})` },
+            { id: "area", label: `Muat/Bongkar (${jmlArea})` },
+            { id: "terlambat", label: `Terlambat (${jmlTerlambat})` },
+          ].map(({ id, label }) => (
+            <button
+              key={id || "semua"}
+              type="button"
+              className="quick-chip"
+              aria-pressed={(filter.cepat || "") === id}
+              onClick={() => ubahFilter({ ...filter, cepat: (filter.cepat === id ? "" : id), status: "" })}
+            >
+              {label}
+            </button>
+          ))}
         </div>
       </div>
       {truk.length > 0 ? (
@@ -859,7 +994,7 @@ function DaftarArmada({ ekspeditur, truk, terpilih, pilihTruk, filter, ubahFilte
       ) : (
         <div className="fleet-empty">
           <p>Tidak ada truk yang cocok.</p>
-          {adaFilter && <button type="button" className="button" onClick={() => ubahFilter({ vendor: "", status: "", cari: "" })}>Hapus filter</button>}
+          {adaFilter && <button type="button" className="button" onClick={() => ubahFilter({ vendor: "", status: "", cari: "", cepat: "" })}>Hapus filter</button>}
         </div>
       )}
       {terpilih && (
@@ -871,8 +1006,9 @@ function DaftarArmada({ ekspeditur, truk, terpilih, pilihTruk, filter, ubahFilte
 
 function Monitoring({ dataAwal }) {
   const [data, aturData] = useState(dataAwal);
-  const [filter, ubahFilter] = useState({ vendor: "", status: "", cari: "" });
+  const [filter, ubahFilter] = useState({ vendor: "", status: "", cari: "", cepat: "" });
   const [nomorTerpilih, pilihTruk] = useState(null);
+  const [modeWallboard, setModeWallboard] = useState(false);
   const sesiAktifSebelumnya = useRef(new Map());
   const operasional = data.mode === "operasional";
   const hariIni = data.hariIni ?? data.waktu.slice(0, 10);
@@ -1047,20 +1183,48 @@ function Monitoring({ dataAwal }) {
 
   const tampil = useMemo(() => {
     const cari = normalisasi(filter.cari);
-    return truk.filter((unit) =>
-      (normalisasi(unit.nomor).includes(cari) || (unit.pengemudi && normalisasi(unit.pengemudi).includes(cari))) &&
-      (!filter.vendor || unit.ekspeditur === filter.vendor) &&
-      (!filter.status || unit.status === filter.status)
-    );
+    return truk.filter((unit) => {
+      const cocokTeks = normalisasi(unit.nomor).includes(cari) || (unit.pengemudi && normalisasi(unit.pengemudi).includes(cari));
+      const cocokVendor = !filter.vendor || unit.ekspeditur === filter.vendor;
+      const cocokStatus = !filter.status || unit.status === filter.status;
+      const cocokCepat =
+        !filter.cepat ||
+        (filter.cepat === "kendala" && Boolean(unit.kendala)) ||
+        (filter.cepat === "area" && (unit.status === "muat" || unit.status === "bongkar")) ||
+        (filter.cepat === "terlambat" && unit.status === "terlambat");
+      return cocokTeks && cocokVendor && cocokStatus && cocokCepat;
+    });
   }, [filter, truk]);
   const terpilih = tampil.find((unit) => unit.nomor === nomorTerpilih);
 
   return (
     <>
       <RingkasanArmada truk={truk} operasional={operasional} />
-      <div className="monitor-grid">
-        <PetaArmada data={data} ekspeditur={ekspeditur} truk={tampil} terpilih={terpilih} pilihTruk={pilihTruk} />
-        <DaftarArmada ekspeditur={ekspeditur} truk={tampil} terpilih={terpilih} pilihTruk={pilihTruk} filter={filter} ubahFilter={ubahFilter} cakupanVendor={data.cakupanVendor} hariIni={hariIni} />
+      <div className={`monitor-grid${modeWallboard ? " is-wallboard" : ""}`}>
+        <PetaArmada
+          data={data}
+          semuaTruk={truk}
+          ekspeditur={ekspeditur}
+          truk={tampil}
+          terpilih={terpilih}
+          pilihTruk={pilihTruk}
+          modeWallboard={modeWallboard}
+          ubahWallboard={() => setModeWallboard((v) => !v)}
+          hariIni={hariIni}
+        />
+        {!modeWallboard && (
+          <DaftarArmada
+            ekspeditur={ekspeditur}
+            semuaTruk={truk}
+            truk={tampil}
+            terpilih={terpilih}
+            pilihTruk={pilihTruk}
+            filter={filter}
+            ubahFilter={ubahFilter}
+            cakupanVendor={data.cakupanVendor}
+            hariIni={hariIni}
+          />
+        )}
       </div>
     </>
   );

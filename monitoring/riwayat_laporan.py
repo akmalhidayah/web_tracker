@@ -2,9 +2,26 @@ from datetime import date, datetime, time, timedelta
 
 from django.db.models import Count
 from django.utils import timezone
+from django.utils.timezone import localtime
 
 from .models import Ekspeditur, LaporanHarianEkspeditur, SesiShift, Truk
 from .telemetri import tutup_sesi_kedaluwarsa
+
+BULAN_PENDEK = (
+    "",
+    "Jan",
+    "Feb",
+    "Mar",
+    "Apr",
+    "Mei",
+    "Jun",
+    "Jul",
+    "Agu",
+    "Sep",
+    "Okt",
+    "Nov",
+    "Des",
+)
 
 
 def _rasio(nilai, pembagi):
@@ -208,3 +225,91 @@ def ringkasan_grafik_laporan(riwayat, ekspeditur=None):
             "sudah_lapor": lap is not None,
         })
     return baris
+
+
+def tren_produksi_7_hari(dipilih, ekspeditur=None):
+    """Hitung tren volume & ritase selama 7 hari terakhir (WITA) yang berakhir pada tanggal dipilih."""
+    daftar_tanggal = [dipilih - timedelta(days=i) for i in range(6, -1, -1)]
+    awal_tgl = daftar_tanggal[0]
+    zona = timezone.get_current_timezone()
+
+    lap_qs = LaporanHarianEkspeditur.objects.filter(
+        tanggal__gte=awal_tgl, tanggal__lte=dipilih
+    )
+    awal_dt = datetime.combine(awal_tgl, time.min, tzinfo=zona)
+    akhir_dt = datetime.combine(dipilih + timedelta(days=1), time.min, tzinfo=zona)
+    sesi_qs = SesiShift.objects.filter(
+        simulasi=False, mulai__gte=awal_dt, mulai__lt=akhir_dt
+    ).select_related("truk")
+
+    if ekspeditur is not None:
+        lap_qs = lap_qs.filter(ekspeditur=ekspeditur)
+        sesi_qs = sesi_qs.filter(ekspeditur=ekspeditur)
+
+    lap_per_tgl = {}
+    for lap in lap_qs:
+        entri = lap_per_tgl.setdefault(lap.tanggal, {"volume": 0, "ritase": 0, "jml": 0})
+        entri["volume"] += lap.volume
+        entri["ritase"] += lap.ritase
+        entri["jml"] += 1
+
+    gps_per_tgl = {}
+    for sesi in sesi_qs:
+        tgl_lokal = localtime(sesi.mulai, zona).date()
+        if tgl_lokal < awal_tgl or tgl_lokal > dipilih:
+            continue
+        entri = gps_per_tgl.setdefault(tgl_lokal, {"volume": 0, "ritase": 0})
+        kapasitas = float(sesi.truk.kapasitas) if sesi.truk.kapasitas is not None else 30.0
+        entri["ritase"] += sesi.ritase
+        entri["volume"] += round(sesi.ritase * kapasitas)
+
+    hari = []
+    for tgl in daftar_tanggal:
+        info_lap = lap_per_tgl.get(tgl)
+        info_gps = gps_per_tgl.get(tgl, {"volume": 0, "ritase": 0})
+        sudah_lapor = info_lap is not None and info_lap["jml"] > 0
+        volume = info_lap["volume"] if sudah_lapor else info_gps["volume"]
+        ritase = info_lap["ritase"] if sudah_lapor else info_gps["ritase"]
+        hari.append(
+            {
+                "tanggal": tgl,
+                "iso": tgl.isoformat(),
+                "label": f"{tgl.day} {BULAN_PENDEK[tgl.month]}",
+                "volume": volume,
+                "ritase": ritase,
+                "sudah_lapor": sudah_lapor,
+                "estimasi_gps": (not sudah_lapor) and (volume > 0 or ritase > 0),
+                "aktif": tgl == dipilih,
+            }
+        )
+
+    ada_data = any(item["volume"] > 0 or item["ritase"] > 0 for item in hari)
+    kini_vol = hari[-1]["volume"]
+    kemarin_vol = hari[-2]["volume"]
+    if kemarin_vol > 0:
+        persen = round((kini_vol - kemarin_vol) * 100 / kemarin_vol)
+        if persen > 0:
+            label_delta = f"+{persen}% dari hari sebelumnya"
+            nada_delta = "naik"
+        elif persen < 0:
+            label_delta = f"{persen}% dari hari sebelumnya"
+            nada_delta = "turun"
+        else:
+            label_delta = "Stabil dibanding hari sebelumnya"
+            nada_delta = "stabil"
+    elif kini_vol > 0:
+        label_delta = f"{kini_vol:,}".replace(",", ".") + " ton tercatat"
+        nada_delta = "naik"
+    else:
+        label_delta = None
+        nada_delta = "stabil"
+
+    return {
+        "ada_data": ada_data,
+        "hari": hari,
+        "total_volume": sum(item["volume"] for item in hari),
+        "total_ritase": sum(item["ritase"] for item in hari),
+        "ada_estimasi_gps": any(item["estimasi_gps"] for item in hari),
+        "label_delta": label_delta,
+        "nada_delta": nada_delta,
+    }

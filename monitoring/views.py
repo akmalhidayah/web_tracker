@@ -28,7 +28,7 @@ from .ekspor_excel import (
     bangun_berkas_xlsx,
     respons_unduh_excel,
 )
-from .grafik_laporan import grafik_armada
+from .grafik_laporan import grafik_armada, grafik_tren_7_hari
 from .models import Ekspeditur, LaporanHarianEkspeditur, PenugasanTruk, Pengemudi, SesiShift, Truk
 from .pemberitahuan import ambil_pemberitahuan
 from .riwayat_laporan import (
@@ -36,11 +36,13 @@ from .riwayat_laporan import (
     ringkasan_grafik_laporan,
     riwayat_armada,
     tanggal_laporan,
+    tren_produksi_7_hari,
 )
 from .telemetri import (
     ambil_versi_stream_armada,
     data_monitoring_armada,
     jejak_gps_sesi,
+    jejak_singkat_truk_aktif,
     ringkasan_sesi_shift,
     sesi_shift_harian,
     sidik_jari_monitoring_armada,
@@ -196,6 +198,7 @@ def _payload_monitoring(ekspeditur):
     peta = data_monitoring_armada(ekspeditur)
     peta["urlArmada"] = reverse("monitoring:monitoring_armada")
     peta["urlStreamArmada"] = reverse("monitoring:monitoring_armada_stream")
+    peta["urlJejakDasar"] = reverse("monitoring:monitoring_armada") + "jejak/"
     peta["intervalPollingDetik"] = 15
     return peta
 
@@ -218,6 +221,17 @@ def monitoring(request):
 def monitoring_armada(request):
     ekspeditur = _cakupan_dashboard(request.user)
     return JsonResponse(_payload_monitoring(ekspeditur))
+
+
+@never_cache
+@login_required
+@require_http_methods(["GET", "HEAD"])
+def jejak_truk_aktif(request, nomor):
+    ekspeditur = _cakupan_dashboard(request.user)
+    nomor_bersih = nomor.strip()[:40]
+    return JsonResponse(
+        {"nomor": nomor_bersih, "titik": jejak_singkat_truk_aktif(nomor_bersih, ekspeditur)}
+    )
 
 
 @never_cache
@@ -295,6 +309,8 @@ def laporan(request):
     )
     total["utilisasi"] = _persentase(total["operasi"], total["ready"])
     total["rata_ritase"] = total["ritase"] / total["operasi"] if total["operasi"] else None
+    tren_raw = tren_produksi_7_hari(riwayat["dipilih"], ekspeditur)
+    tren_mingguan = grafik_tren_7_hari(tren_raw) if tren_raw["ada_data"] else None
     return render(
         request,
         "monitoring/laporan.html",
@@ -305,6 +321,7 @@ def laporan(request):
             "baris": baris,
             "total": total,
             "grafik": grafik_armada(baris, total),
+            "tren_mingguan": tren_mingguan,
             "riwayat": riwayat,
         },
     )
@@ -561,6 +578,7 @@ def ekspor_laporan_armada(request):
             s["durasi"],
             s["ritase"],
             s["estimasi_muatan"],
+            "Terverifikasi" if s.get("p2h_layak") else "Belum tercatat",
             "Perlu dicek" if s.get("perlu_dicek") else "Normal",
         ]
         for s in daftar_sesi
@@ -576,6 +594,7 @@ def ekspor_laporan_armada(request):
             "",
             sum(s["ritase"] for s in daftar_sesi),
             sum(s["estimasi_muatan"] for s in daftar_sesi),
+            "",
             "",
         ]
         if baris_sesi
@@ -638,6 +657,7 @@ def ekspor_laporan_armada(request):
                     "Durasi",
                     "Ritase (ret)",
                     "Estimasi Muatan (ton)",
+                    "Pemeriksaan K3 (P2H)",
                     "Status Audit",
                 ],
                 "baris": baris_sesi,
@@ -697,6 +717,7 @@ def detail_sesi_armada(request, kode):
             "jejak": jejak,
             "ritase": sesi.daftar_ritase.all(),
             "catatan_kendala": catatan_kendala,
+            "p2h_layak": "pre_trip_ok" in jenis_kejadian,
             "ada_lokasi_palsu": "mock_location" in jenis_kejadian,
             "ada_opsi_pengembang": "dev_options_on" in jenis_kejadian,
         },

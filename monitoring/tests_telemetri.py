@@ -505,15 +505,15 @@ class TelemetriDanShiftTests(TestCase):
         respons = self.client.get(reverse("api_versi_aplikasi_sopir"))
         self.assertEqual(respons.status_code, 200)
         data = respons.json()
-        self.assertEqual(data["versi"], "1.0.5")
-        self.assertEqual(data["build"], 7)
+        self.assertEqual(data["versi"], "1.0.6")
+        self.assertEqual(data["build"], 8)
         if data["tersedia"]:
             self.assertTrue(data["url_unduh"].endswith(reverse("monitoring:unduh_apk")))
 
         masuk_html = self.client.get(reverse("monitoring:masuk"))
         self.assertEqual(masuk_html.status_code, 200)
         if data["tersedia"]:
-            self.assertContains(masuk_html, "Versi 1.0.5")
+            self.assertContains(masuk_html, "Versi 1.0.6")
 
     def test_lapor_kendala_tanpa_titik_gps_live_monitoring_notifikasi_dan_selesai(self):
         token = self.masuk_sopir("081234567891")
@@ -733,3 +733,82 @@ class TelemetriDanShiftTests(TestCase):
         self.assertContains(detail, "Catatan status lapangan")
         self.assertContains(detail, "Antrean muat / bongkar padat")
         self.assertContains(detail, "Kendala selesai · lanjut jalan")
+
+    def test_jejak_truk_aktif_kecepatan_kmh_isolasi_vendor_dan_kepatuhan_p2h(self):
+        token = self.masuk_sopir("081234567891")
+        awal = timezone.now().replace(microsecond=0) - timedelta(minutes=10)
+        kode_sesi = self.kirim(
+            "api_mulai_shift_sopir", token, truk_id=self.truk1.pk, mulai=awal.isoformat()
+        ).json()["session_id"]
+
+        titik = [
+            {
+                "seq": 0,
+                "t": (awal + timedelta(minutes=1)).isoformat(),
+                "lat": -4.7849,
+                "lon": 119.6192,
+                "acc": 5.0,
+                "spd": 8.0,
+            },
+            {
+                "seq": 1,
+                "t": (awal + timedelta(minutes=2)).isoformat(),
+                "lat": -4.7900,
+                "lon": 119.6100,
+                "acc": 5.0,
+                "spd": 10.0,
+            },
+        ]
+        ack = self.kirim(
+            "api_kirim_titik_sopir",
+            token,
+            session_id=kode_sesi,
+            points=titik,
+            events=[{"t": awal.isoformat(), "type": "pre_trip_ok"}],
+        )
+        self.assertEqual(ack.status_code, 200)
+
+        # 1. Monitoring armada menampilkan kecepatan km/jam (10 m/s = 36.0 km/j) & jejak singkat.
+        self.client.force_login(self.admin)
+        armada = self.client.get(reverse("monitoring:monitoring_armada")).json()
+        self.assertIn("urlJejakDasar", armada)
+        dt31 = next(u for u in armada["truk"] if u["nomor"] == "DT-31")
+        self.assertEqual(dt31["kecepatanKmh"], 36.0)
+
+        jejak_admin = self.client.get(
+            reverse("monitoring:jejak_truk_aktif", args=["DT-31"])
+        ).json()
+        self.assertEqual(len(jejak_admin["titik"]), 2)
+
+        # Vendor pemilik dapat mengambil ekor jejak truknya, sedangkan Vendor lain wajib kosong.
+        self.client.force_login(self.akun_vendor1)
+        jejak_v1 = self.client.get(
+            reverse("monitoring:jejak_truk_aktif", args=["DT-31"])
+        ).json()
+        self.assertEqual(len(jejak_v1["titik"]), 2)
+
+        self.client.force_login(self.akun_vendor2)
+        jejak_v2 = self.client.get(
+            reverse("monitoring:jejak_truk_aktif", args=["DT-31"])
+        ).json()
+        self.assertEqual(jejak_v2["titik"], [])
+
+        # 2. Setelah sesi selesai, P2H tercatat di Detail Sesi dan Ekspor Excel Laporan Armada.
+        self.kirim(
+            "api_selesai_shift_sopir",
+            token,
+            session_id=kode_sesi,
+            selesai=(awal + timedelta(minutes=30)).isoformat(),
+        )
+        self.client.force_login(self.admin)
+        detail = self.client.get(reverse("monitoring:detail_sesi_armada", args=[kode_sesi]))
+        self.assertContains(detail, "Pemeriksaan K3 (P2H) terverifikasi")
+
+        tanggal_str = timezone.localtime(awal).date().isoformat()
+        unduh = self.client.get(
+            reverse("monitoring:ekspor_laporan_armada"), {"tanggal": tanggal_str}
+        )
+        with zipfile.ZipFile(BytesIO(unduh.content)) as arsip:
+            sheet1_xml = arsip.read("xl/worksheets/sheet1.xml").decode("utf-8")
+            self.assertIn("Pemeriksaan K3 (P2H)", sheet1_xml)
+            self.assertIn("Terverifikasi", sheet1_xml)

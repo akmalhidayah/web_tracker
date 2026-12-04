@@ -247,6 +247,7 @@ class KejadianPerangkat(models.Model):
         KENDALA_JALAN = "issue_road", "Hambatan jalur / cuaca"
         ISTIRAHAT = "driver_rest", "Sopir istirahat"
         KENDALA_SELESAI = "issue_resolved", "Kendala selesai · lanjut jalan"
+        P2H_LAYAK = "pre_trip_ok", "Pemeriksaan K3 (P2H) layak jalan"
 
     sesi = models.ForeignKey(SesiShift, on_delete=models.CASCADE, related_name="kejadian")
     waktu = models.DateTimeField()
