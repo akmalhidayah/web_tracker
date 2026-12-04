@@ -4,7 +4,7 @@
 {% block judul %}Laporan Armada | Tracker Tonasa{% endblock %}
 
 {% block aset %}
-  {% if sesi %}
+  {% if kartu_armada %}
     <link rel="stylesheet" href="{% aset_versi 'monitoring/app/monitoring.css' %}">
     <script type="module" src="{% aset_versi 'monitoring/app/detail-sesi-armada.js' %}"></script>
   {% endif %}
@@ -32,107 +32,204 @@
 {% endblock %}
 
 {% block konten %}
-  {% if analitik.jumlah_ritase %}
-    <section class="panel cycle-analytics" aria-labelledby="judul-cycle-time">
-      <div class="panel-heading cycle-analytics-head">
-        <div>
-          <h2 id="judul-cycle-time">Analitik Cycle Time &amp; Antrean</h2>
-          <p class="cycle-analytics-sub">Rata-rata dari <strong>{{ analitik.jumlah_ritase }} ritase</strong> selesai pada tanggal ini{% if analitik.titik_antrean %} · Durasi area terlama: <strong>{{ analitik.titik_antrean }}</strong>{% endif %}</p>
+  <section class="fleet-reports fleet-workspace" aria-labelledby="judul-daftar-sesi">
+    <h2 id="judul-daftar-sesi" class="visually-hidden">Kalender dan kartu sesi armada</h2>
+
+    <aside class="panel fleet-cal-card" aria-label="Kalender sesi bulanan">
+      <div class="fleet-cal-header">
+        <strong class="fleet-cal-title">{{ kalender.judul_bulan }}</strong>
+        <div class="fleet-cal-controls">
+          <a class="fleet-cal-nav" href="{{ kalender.url_sebelum }}" aria-label="Bulan sebelumnya" title="Bulan sebelumnya">
+            {% include 'monitoring/partials/ikon.html' with ikon='chevron_kiri' only %}
+          </a>
+          {% if kalender.url_berikut %}
+            <a class="fleet-cal-nav" href="{{ kalender.url_berikut }}" aria-label="Bulan berikutnya" title="Bulan berikutnya">
+              {% include 'monitoring/partials/ikon.html' with ikon='chevron_kanan' only %}
+            </a>
+          {% else %}
+            <span class="fleet-cal-nav is-disabled" aria-hidden="true">
+              {% include 'monitoring/partials/ikon.html' with ikon='chevron_kanan' only %}
+            </span>
+          {% endif %}
+          <a class="fleet-cal-today{% if tanggal == hari_ini %} is-current{% endif %}" href="{{ kalender.url_hari_ini }}">Hari ini</a>
         </div>
       </div>
-      <dl class="cycle-cards">
-        <div class="cycle-card">
-          <dt>Rata-rata Muat <small>Crusher</small></dt>
-          <dd>{{ analitik.label_muat }}</dd>
-        </div>
-        <div class="cycle-card">
-          <dt>Waktu Hauling <small>Bermuatan</small></dt>
-          <dd>{{ analitik.label_jalan }}</dd>
-        </div>
-        <div class="cycle-card">
-          <dt>Rata-rata Bongkar <small>Dermaga</small></dt>
-          <dd>{{ analitik.label_bongkar }}</dd>
-        </div>
-        <div class="cycle-card cycle-card-highlight">
-          <dt>Total Siklus <small>Muat → Bongkar</small></dt>
-          <dd>{{ analitik.label_siklus }}</dd>
-        </div>
-      </dl>
-    </section>
-  {% endif %}
-  <section class="panel report-summary fleet-reports" aria-labelledby="judul-daftar-sesi">
-    <div class="panel-heading">
-      <h2 id="judul-daftar-sesi">Sesi kerja selesai</h2>
-      <form class="report-history-filter fleet-report-filter" method="get" action="{% url 'monitoring:laporan_armada' %}">
-        {% if filter_ekspeditur %}<input type="hidden" name="ekspeditur" value="{{ filter_ekspeditur }}">{% endif %}
-        <label for="tanggal-sesi">Tanggal mulai (WITA)</label>
-        <input type="date" id="tanggal-sesi" name="tanggal"
-          value="{{ tanggal|date:'Y-m-d' }}" max="{{ hari_ini|date:'Y-m-d' }}" required>
-        <label for="cari-sesi" class="visually-hidden">Cari pengemudi atau nomor lambung</label>
-        <input type="search" id="cari-sesi" name="q" value="{{ cari }}" maxlength="120"
-          placeholder="Cari pengemudi atau nomor lambung">
-        <button type="submit" class="button">Tampilkan</button>
-      </form>
-    </div>
-    {% if tab_ekspeditur %}
-      <nav class="fleet-report-tabs" aria-label="Filter ekspeditur">
-        {% for tab in tab_ekspeditur %}
-          <a href="{{ tab.url }}"{% if tab.aktif %} aria-current="true"{% endif %}>{{ tab.label }}</a>
+
+      <div class="fleet-cal-weekdays" aria-hidden="true">
+        {% for hari in kalender.nama_hari %}
+          <span>{{ hari }}</span>
         {% endfor %}
-      </nav>
-    {% endif %}
-    {% if sesi %}
-      <div class="table-wrap" role="region" aria-labelledby="judul-daftar-sesi" tabindex="0">
-        <table class="report-summary-table fleet-report-table" aria-labelledby="judul-daftar-sesi">
-          <thead>
-            <tr>
-              <th scope="col" class="summary-name">Pengemudi</th>
-              <th scope="col" class="sesi-identitas">Nomor lambung</th>
-              {% if not ekspeditur %}<th scope="col" class="sesi-identitas">Ekspeditur</th>{% endif %}
-              <th scope="col">Mulai <small>WITA</small></th>
-              <th scope="col">Selesai <small>WITA</small></th>
-              <th scope="col">Durasi</th>
-              <th scope="col">Ritase <small>ret</small></th>
-              <th scope="col">Estimasi muatan <small>ton</small></th>
-              <th scope="col" class="sesi-aksi" aria-label="Detail sesi"></th>
-            </tr>
-          </thead>
-          <tbody>
-            {% for item in sesi %}
-              <tr>
-                <th scope="row" class="summary-name">{{ item.pengemudi }}</th>
-                <td class="sesi-identitas"><span class="sesi-lambung">{{ item.nomor }}</span></td>
-                {% if not ekspeditur %}<td class="sesi-identitas">{{ item.ekspeditur }}</td>{% endif %}
-                <td><time datetime="{{ item.mulai|date:'c' }}">{{ item.mulai|date:'H:i' }}</time></td>
-                <td>
-                  <time datetime="{{ item.selesai|date:'c' }}">{{ item.selesai|date:'H:i' }}{% if item.lintas_hari %}
-                    <small>{{ item.selesai|date:'j M' }}</small>
-                  {% endif %}</time>
-                </td>
-                <td>{{ item.durasi }}</td>
-                <td class="sesi-ritase">{{ item.ritase }}</td>
-                <td>{{ item.estimasi_muatan }}</td>
-                <td class="sesi-aksi">
-                  <button type="button" class="icon-button sesi-detail-button"
-                    data-detail-sesi="{% url 'monitoring:detail_sesi_armada' item.kode %}" aria-haspopup="dialog"
-                    title="Lihat detail sesi"
-                    aria-label="Lihat detail sesi {{ item.nomor }}, {{ item.mulai|date:'H:i' }} WITA">
-                    {% include 'monitoring/partials/ikon.html' with ikon='info' only %}
-                  </button>
-                </td>
-              </tr>
-            {% endfor %}
-          </tbody>
-        </table>
       </div>
-    {% else %}
-      <p class="report-history-empty">
-        {% if cari %}Tidak ada sesi yang cocok{% else %}Belum ada data sesi{% endif %}
-        untuk {{ tanggal|date:'j F Y' }} WITA.
-      </p>
-    {% endif %}
+
+      <div class="fleet-cal-grid" role="grid" aria-label="{{ kalender.judul_bulan }}">
+        {% for baris in kalender.minggu %}
+          {% for sel in baris %}
+            {% if not sel.dalam_bulan %}
+              <span class="fleet-cal-pad" aria-hidden="true"></span>
+            {% elif sel.bisa_diklik %}
+              <a
+                href="{{ sel.url }}"
+                class="fleet-cal-day{% if sel.dipilih %} is-selected{% endif %}{% if sel.hari_ini %} is-today{% endif %}"
+                {% if sel.dipilih %}aria-current="date"{% endif %}
+                title="{{ sel.tanggal|date:'j F Y' }}{% if sel.jumlah_sesi %} · {{ sel.jumlah_sesi }} sesi · {{ sel.jumlah_ritase }} ritase{% endif %}"
+              >
+                <span class="fleet-cal-num">{{ sel.angka }}</span>
+                {% if sel.indikator == 'hijau' %}
+                  <span class="fleet-cal-bar is-hijau" aria-hidden="true"></span>
+                {% elif sel.indikator == 'abu' %}
+                  <span class="fleet-cal-bar is-abu" aria-hidden="true"></span>
+                {% else %}
+                  <span class="fleet-cal-dot" aria-hidden="true"></span>
+                {% endif %}
+              </a>
+            {% else %}
+              <span class="fleet-cal-day is-future" aria-disabled="true">
+                <span class="fleet-cal-num">{{ sel.angka }}</span>
+                <span class="fleet-cal-dot" aria-hidden="true"></span>
+              </span>
+            {% endif %}
+          {% endfor %}
+        {% endfor %}
+      </div>
+
+      <div class="fleet-cal-footer">
+        <span class="fleet-cal-key">
+          <i class="fleet-key-swatch is-aktif" aria-hidden="true"></i>
+          <span>Aktif <strong>{{ jumlah_aktif }}</strong></span>
+        </span>
+        <span class="fleet-cal-key">
+          <i class="fleet-key-swatch is-selesai" aria-hidden="true"></i>
+          <span>Selesai <strong>{{ jumlah_selesai }}</strong></span>
+        </span>
+      </div>
+    </aside>
+
+    <div class="fleet-board-col">
+      <div class="panel fleet-board-card">
+        <div class="fleet-board-toolbar">
+          {% if tab_ekspeditur %}
+            <nav class="fleet-report-tabs fleet-board-tabs" aria-label="Filter ekspeditur">
+              {% for tab in tab_ekspeditur %}
+                <a href="{{ tab.url }}"{% if tab.aktif %} aria-current="true"{% endif %}>{{ tab.label }}</a>
+              {% endfor %}
+            </nav>
+          {% endif %}
+          <form class="fleet-search-form" method="get" action="{% url 'monitoring:laporan_armada' %}">
+            <input type="hidden" name="tanggal" value="{{ tanggal|date:'Y-m-d' }}">
+            {% if filter_ekspeditur %}<input type="hidden" name="ekspeditur" value="{{ filter_ekspeditur }}">{% endif %}
+            <label for="cari-sesi" class="visually-hidden">Cari pengemudi atau nomor lambung</label>
+            <input
+              type="search"
+              id="cari-sesi"
+              name="q"
+              value="{{ cari }}"
+              maxlength="120"
+              data-cari-kartu-armada
+              placeholder="Cari no. lambung atau pengemudi…"
+            >
+            <button type="submit" class="fleet-search-btn" aria-label="Cari sesi armada" title="Cari">
+              {% include 'monitoring/partials/ikon.html' with ikon='cari' only %}
+            </button>
+          </form>
+        </div>
+
+        {% if kartu_armada %}
+          <div class="fleet-card-grid">
+            {% for item in kartu_armada %}
+              <button
+                type="button"
+                class="fleet-unit-card{% if item.aktif %} is-aktif{% elif item.ritase %} is-produktif{% else %} is-selesai{% endif %}{% if item.perlu_dicek %} is-perlu-dicek{% endif %}"
+                data-kata-cari="{{ item.nomor|lower }} {{ item.pengemudi|lower }} {{ item.ekspeditur|lower }}"
+                {% if item.aktif %}
+                  data-detail-aktif="{{ item.detail_aktif_json }}"
+                {% else %}
+                  data-detail-sesi="{% url 'monitoring:detail_sesi_armada' item.kode %}"
+                {% endif %}
+                aria-haspopup="dialog"
+                aria-label="Lihat detail sesi {{ item.nomor }}{% if item.aktif %}, sedang aktif sejak {{ item.mulai|date:'H:i' }} WITA{% else %}, {{ item.mulai|date:'H:i' }} sampai {{ item.selesai|date:'H:i' }} WITA{% endif %}"
+              >
+                <span class="fleet-unit-top">
+                  <span class="fleet-unit-identity">
+                    <span class="fleet-unit-icon" aria-hidden="true">
+                      {% include 'monitoring/partials/ikon.html' with ikon='truk' only %}
+                      {% if item.aktif %}<span class="fleet-unit-live-dot"></span>{% endif %}
+                    </span>
+                    <strong class="fleet-unit-code">{{ item.nomor }}</strong>
+                  </span>
+                  <span class="fleet-unit-info" aria-hidden="true">
+                    {% include 'monitoring/partials/ikon.html' with ikon='info' only %}
+                  </span>
+                </span>
+
+                {% if not ekspeditur and not filter_ekspeditur %}
+                  <span class="fleet-unit-vendor">{{ item.ekspeditur }}</span>
+                {% endif %}
+
+                <span class="fleet-unit-bottom">
+                  {% if item.aktif %}
+                    {% if item.ritase %}
+                      <span class="fleet-unit-stat">{{ item.ritase }} Rit · {{ item.estimasi_muatan }} ton</span>
+                    {% endif %}
+                    <span class="fleet-unit-time">
+                      Mulai <time datetime="{{ item.mulai|date:'c' }}">{{ item.mulai|date:'H:i' }}</time> WITA · {{ item.durasi }}
+                    </span>
+                  {% else %}
+                    {% if item.ritase %}
+                      <span class="fleet-unit-stat">{{ item.ritase }} Rit · {{ item.estimasi_muatan }} ton</span>
+                    {% else %}
+                      <span class="fleet-unit-stat is-nol">0 Rit · {{ item.durasi }}</span>
+                    {% endif %}
+                    <span class="fleet-unit-time">
+                      <time datetime="{{ item.mulai|date:'c' }}">{{ item.mulai|date:'H:i' }}</time>–<time datetime="{{ item.selesai|date:'c' }}">{{ item.selesai|date:'H:i' }}{% if item.lintas_hari %} ({{ item.selesai|date:'j M' }}){% endif %}</time>{% if item.ritase %} · {{ item.durasi }}{% endif %}
+                    </span>
+                  {% endif %}
+                </span>
+              </button>
+            {% endfor %}
+          </div>
+          <p class="report-history-empty fleet-filter-empty" data-kosong-filter-kartu hidden>
+            Tidak ada kartu unit yang cocok dengan kata pencarian tersebut.
+          </p>
+        {% else %}
+          <p class="report-history-empty fleet-board-empty">
+            {% if cari %}Tidak ada sesi yang cocok{% else %}Belum ada data sesi{% endif %}
+            untuk {{ tanggal|date:'j F Y' }} WITA.
+          </p>
+        {% endif %}
+      </div>
+
+      {% if analitik.jumlah_ritase %}
+        <section class="panel cycle-analytics" aria-labelledby="judul-cycle-time">
+          <div class="panel-heading cycle-analytics-head">
+            <div>
+              <h2 id="judul-cycle-time">Analitik Cycle Time &amp; Antrean</h2>
+              <p class="cycle-analytics-sub">Rata-rata dari <strong>{{ analitik.jumlah_ritase }} ritase</strong> selesai pada tanggal ini{% if analitik.titik_antrean %} · Durasi area terlama: <strong>{{ analitik.titik_antrean }}</strong>{% endif %}</p>
+            </div>
+          </div>
+          <dl class="cycle-cards">
+            <div class="cycle-card">
+              <dt>Rata-rata Muat <small>Crusher</small></dt>
+              <dd>{{ analitik.label_muat }}</dd>
+            </div>
+            <div class="cycle-card">
+              <dt>Waktu Hauling <small>Bermuatan</small></dt>
+              <dd>{{ analitik.label_jalan }}</dd>
+            </div>
+            <div class="cycle-card">
+              <dt>Rata-rata Bongkar <small>Dermaga</small></dt>
+              <dd>{{ analitik.label_bongkar }}</dd>
+            </div>
+            <div class="cycle-card cycle-card-highlight">
+              <dt>Total Siklus <small>Muat → Bongkar</small></dt>
+              <dd>{{ analitik.label_siklus }}</dd>
+            </div>
+          </dl>
+        </section>
+      {% endif %}
+    </div>
   </section>
-  {% if sesi %}
+
+  {% if kartu_armada %}
     <dialog class="sesi-detail" id="detail-sesi-armada" aria-labelledby="judul-detail-sesi">
       <header class="sesi-detail-header">
         <h2 id="judul-detail-sesi">Detail Sesi</h2>

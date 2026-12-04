@@ -1,5 +1,6 @@
 from dataclasses import dataclass
-from datetime import datetime, time, timedelta
+import calendar
+from datetime import date, datetime, time, timedelta
 import math
 from secrets import token_hex
 import threading
@@ -1138,6 +1139,25 @@ def jejak_singkat_truk_aktif(nomor, ekspeditur=None, durasi_menit=25, batas_titi
     return [[round(lat, 6), round(lon, 6)] for lat, lon in terpilih]
 
 
+NAMA_BULAN_INDONESIA = (
+    "",
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
+    "Desember",
+)
+
+NAMA_HARI_KALENDER = ("Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min")
+
+
 def sesi_shift_harian(tanggal, kode_ekspeditur=None, cari="", nama_ekspeditur=None):
     tutup_sesi_kedaluwarsa()
     zona = timezone.get_current_timezone()
@@ -1186,3 +1206,188 @@ def sesi_shift_harian(tanggal, kode_ekspeditur=None, cari="", nama_ekspeditur=No
         )
         hasil.append(ringkasan)
     return hasil
+
+
+def kartu_sesi_armada_harian(
+    tanggal,
+    hari_ini,
+    kode_ekspeditur=None,
+    cari="",
+    nama_ekspeditur=None,
+    sesi_selesai=None,
+):
+    if sesi_selesai is None:
+        sesi_selesai = sesi_shift_harian(
+            tanggal, kode_ekspeditur, cari, nama_ekspeditur
+        )
+    else:
+        tutup_sesi_kedaluwarsa()
+
+    zona = timezone.get_current_timezone()
+    awal = datetime.combine(tanggal, time.min, tzinfo=zona)
+    akhir = awal + timedelta(days=1)
+    sekarang = localtime(timezone.now(), zona)
+
+    qs_aktif = SesiShift.objects.filter(
+        simulasi=False,
+        selesai__isnull=True,
+        mulai__lt=akhir,
+    ).select_related("pengemudi", "ekspeditur", "truk").order_by("-mulai", "-pk")
+    if tanggal < hari_ini:
+        qs_aktif = qs_aktif.filter(mulai__gte=awal)
+    if kode_ekspeditur is not None:
+        qs_aktif = qs_aktif.filter(ekspeditur__kode=kode_ekspeditur)
+
+    kata = cari.casefold()
+    peta_nama = nama_ekspeditur or {}
+    sesi_aktif_terpilih = []
+    for sesi in qs_aktif:
+        nama_sopir = sesi.pengemudi.nama
+        nomor = sesi.truk.nomor
+        if kata and kata not in nama_sopir.casefold() and kata not in nomor.casefold():
+            continue
+        sesi_aktif_terpilih.append(sesi)
+
+    id_aktif_p2h = (
+        set(
+            KejadianPerangkat.objects.filter(
+                sesi_id__in=[s.pk for s in sesi_aktif_terpilih],
+                jenis=KejadianPerangkat.Jenis.P2H_LAYAK,
+            ).values_list("sesi_id", flat=True)
+        )
+        if sesi_aktif_terpilih
+        else set()
+    )
+
+    kartu = []
+    for sesi in sesi_aktif_terpilih:
+        kode = sesi.ekspeditur.kode
+        mulai = localtime(sesi.mulai, zona)
+        jam, menit = divmod(max(0, (sekarang - mulai) // timedelta(minutes=1)), 60)
+        kapasitas = float(sesi.truk.kapasitas) if sesi.truk.kapasitas is not None else 30.0
+        label_vendor = (
+            peta_nama.get(kode)
+            or sesi.ekspeditur.nama_singkat
+            or EKSPEDITUR.get(kode, ("", kode))[1]
+        )
+        kartu.append(
+            {
+                "kode": sesi.kode,
+                "aktif": True,
+                "pengemudi": sesi.pengemudi.nama,
+                "nomor": sesi.truk.nomor,
+                "ekspeditur": label_vendor,
+                "ekspeditur_lengkap": sesi.ekspeditur.nama,
+                "mulai": mulai,
+                "selesai": None,
+                "lintas_hari": False,
+                "durasi": f"{jam} j {menit:02d} m",
+                "ritase": sesi.ritase,
+                "estimasi_muatan": round(sesi.ritase * kapasitas),
+                "perlu_dicek": bool(sesi.perlu_dicek),
+                "p2h_layak": sesi.pk in id_aktif_p2h,
+            }
+        )
+
+    for item in sesi_selesai:
+        kartu.append({**item, "aktif": False})
+
+    return kartu
+
+
+def _geser_bulan_kalender(tanggal_acuan, selisih_bulan, hari_ini):
+    total_bulan = (tanggal_acuan.year * 12 + (tanggal_acuan.month - 1)) + selisih_bulan
+    tahun_baru, indeks_bulan = divmod(total_bulan, 12)
+    bulan_baru = indeks_bulan + 1
+    hari_maks = calendar.monthrange(tahun_baru, bulan_baru)[1]
+    target = date(tahun_baru, bulan_baru, min(tanggal_acuan.day, hari_maks))
+    return min(target, hari_ini)
+
+
+def kalender_sesi_bulanan(tanggal_dipilih, hari_ini, kode_ekspeditur=None):
+    zona = timezone.get_current_timezone()
+    tahun = tanggal_dipilih.year
+    bulan = tanggal_dipilih.month
+    awal_bulan = datetime(tahun, bulan, 1, 0, 0, tzinfo=zona)
+    if bulan == 12:
+        akhir_bulan = datetime(tahun + 1, 1, 1, 0, 0, tzinfo=zona)
+    else:
+        akhir_bulan = datetime(tahun, bulan + 1, 1, 0, 0, tzinfo=zona)
+
+    qs = SesiShift.objects.filter(
+        simulasi=False,
+        mulai__gte=awal_bulan,
+        mulai__lt=akhir_bulan,
+    )
+    if kode_ekspeditur is not None:
+        qs = qs.filter(ekspeditur__kode=kode_ekspeditur)
+
+    rekap_per_hari = {}
+    for mulai_sesi, selesai_sesi, ritase_sesi in qs.values_list("mulai", "selesai", "ritase"):
+        tgl_lokal = localtime(mulai_sesi, zona).date()
+        entri = rekap_per_hari.setdefault(
+            tgl_lokal, {"sesi": 0, "ritase": 0, "aktif": False}
+        )
+        entri["sesi"] += 1
+        entri["ritase"] += int(ritase_sesi or 0)
+        if selesai_sesi is None:
+            entri["aktif"] = True
+
+    if hari_ini.year == tahun and hari_ini.month == bulan:
+        qs_aktif_lintas = SesiShift.objects.filter(
+            simulasi=False,
+            selesai__isnull=True,
+            mulai__lt=akhir_bulan,
+        )
+        if kode_ekspeditur is not None:
+            qs_aktif_lintas = qs_aktif_lintas.filter(ekspeditur__kode=kode_ekspeditur)
+        if qs_aktif_lintas.exists():
+            entri_kini = rekap_per_hari.setdefault(
+                hari_ini, {"sesi": 0, "ritase": 0, "aktif": False}
+            )
+            entri_kini["aktif"] = True
+            entri_kini["sesi"] = max(1, entri_kini["sesi"])
+
+    minggu_mentah = calendar.Calendar(firstweekday=0).monthdatescalendar(tahun, bulan)
+    daftar_minggu = []
+    for baris in minggu_mentah:
+        sel_minggu = []
+        for tgl in baris:
+            if tgl.month != bulan:
+                sel_minggu.append({"dalam_bulan": False})
+                continue
+            info = rekap_per_hari.get(tgl)
+            if info and (info["ritase"] > 0 or info["aktif"]):
+                indikator = "hijau"
+            elif info and info["sesi"] > 0:
+                indikator = "abu"
+            else:
+                indikator = ""
+            sel_minggu.append(
+                {
+                    "dalam_bulan": True,
+                    "tanggal": tgl,
+                    "tanggal_iso": tgl.isoformat(),
+                    "angka": tgl.day,
+                    "dipilih": tgl == tanggal_dipilih,
+                    "hari_ini": tgl == hari_ini,
+                    "bisa_diklik": tgl <= hari_ini,
+                    "indikator": indikator,
+                    "jumlah_sesi": info["sesi"] if info else 0,
+                    "jumlah_ritase": info["ritase"] if info else 0,
+                    "ada_aktif": bool(info["aktif"]) if info else False,
+                }
+            )
+        daftar_minggu.append(sel_minggu)
+
+    tgl_sebelum = _geser_bulan_kalender(tanggal_dipilih, -1, hari_ini)
+    bisa_berikut = (tahun, bulan) < (hari_ini.year, hari_ini.month)
+    tgl_berikut = _geser_bulan_kalender(tanggal_dipilih, 1, hari_ini) if bisa_berikut else None
+
+    return {
+        "judul_bulan": f"{NAMA_BULAN_INDONESIA[bulan]} {tahun}",
+        "nama_hari": NAMA_HARI_KALENDER,
+        "minggu": daftar_minggu,
+        "tanggal_sebelum": tgl_sebelum,
+        "tanggal_berikut": tgl_berikut,
+    }

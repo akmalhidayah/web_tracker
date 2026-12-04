@@ -1,7 +1,7 @@
 import L from "leaflet";
 
 const dialog = document.getElementById("detail-sesi-armada");
-const konten = dialog.querySelector("[data-konten-detail]");
+const konten = dialog?.querySelector("[data-konten-detail]");
 const warnaAwal = "#147554";
 const warnaAkhir = "#453985";
 const warnaJeda = "#a85d0b";
@@ -216,19 +216,118 @@ async function bukaDetail(tombol) {
   }
 }
 
-document.querySelector(".fleet-reports").addEventListener("click", (acara) => {
-  const tombol = acara.target.closest("[data-detail-sesi]");
-  if (tombol && !dialog.open) bukaDetail(tombol);
-});
-dialog.addEventListener("click", (acara) => {
-  if (acara.target === dialog) dialog.close();
-});
-dialog.addEventListener("close", () => {
+function bukaDetailAktif(tombol) {
+  tombolPembuka = tombol;
   permintaan?.abort();
   hentikanPlayback?.();
   hentikanPlayback = undefined;
   peta?.remove();
   peta = undefined;
-  konten.replaceChildren();
-  tombolPembuka?.focus({ preventScroll: true });
-});
+
+  let data;
+  try {
+    data = JSON.parse(tombol.dataset.detailAktif || "{}");
+  } catch {
+    data = {};
+  }
+
+  dialog.showModal();
+  konten.scrollTop = 0;
+
+  const bungkus = document.createElement("div");
+
+  const identitas = document.createElement("div");
+  identitas.className = "sesi-detail-identitas";
+  const barisAtas = document.createElement("div");
+  barisAtas.className = "sesi-detail-badges";
+  const lambung = document.createElement("span");
+  lambung.className = "sesi-lambung";
+  lambung.textContent = data.nomor || "-";
+  const statusAktif = document.createElement("span");
+  statusAktif.className = "sesi-live-pill";
+  statusAktif.textContent = "Sesi Aktif";
+  barisAtas.append(lambung, statusAktif);
+
+  const namaSopir = document.createElement("h3");
+  namaSopir.textContent = data.pengemudi || "-";
+  const namaVendor = document.createElement("p");
+  namaVendor.textContent = data.ekspeditur || "";
+  identitas.append(barisAtas, namaSopir, namaVendor);
+
+  const ringkasan = document.createElement("dl");
+  ringkasan.className = "sesi-detail-ringkasan";
+  const tambahItem = (judul, nilai) => {
+    const kotak = document.createElement("div");
+    const dt = document.createElement("dt");
+    dt.textContent = judul;
+    const dd = document.createElement("dd");
+    dd.textContent = nilai;
+    kotak.append(dt, dd);
+    ringkasan.append(kotak);
+  };
+  tambahItem("Mulai", data.mulai || "-");
+  tambahItem("Status", "Sedang beroperasi");
+  tambahItem("Durasi berjalan", data.durasi || "0 j 00 m");
+  tambahItem("Ritase sementara", `${Number(data.ritase) || 0} ret`);
+  tambahItem("Estimasi muatan", `${Number(data.muatan) || 0} ton`);
+
+  bungkus.append(identitas, ringkasan);
+
+  if (data.p2h) {
+    const p2h = document.createElement("p");
+    p2h.className = "sesi-detail-p2h";
+    const tebal = document.createElement("strong");
+    tebal.textContent = "✓ Pemeriksaan K3 (P2H) terverifikasi. ";
+    p2h.append(
+      tebal,
+      document.createTextNode(
+        "Pengemudi telah mengonfirmasi kelayakan rem, ban, lampu, dan terpal sebelum jalan."
+      )
+    );
+    bungkus.append(p2h);
+  }
+
+  const infoLive = document.createElement("div");
+  infoLive.className = "sesi-detail-live-card";
+  const ketLive = document.createElement("p");
+  ketLive.textContent =
+    "Unit ini sedang menjalankan sesi kerja aktif. Pantau pergerakan GPS, kecepatan, dan posisi terkininya secara langsung di peta Monitoring.";
+  infoLive.append(ketLive);
+  if (data.urlMonitoring) {
+    const tautanPeta = document.createElement("a");
+    tautanPeta.className = "button sesi-live-cta";
+    tautanPeta.href = data.urlMonitoring;
+    tautanPeta.textContent = "Buka Peta Monitoring Live →";
+    infoLive.append(tautanPeta);
+  }
+  bungkus.append(infoLive);
+
+  konten.replaceChildren(bungkus);
+}
+
+const wadahLaporan = document.querySelector(".fleet-reports");
+if (dialog && konten && wadahLaporan) {
+  wadahLaporan.addEventListener("click", (acara) => {
+    const tombolSelesai = acara.target.closest("[data-detail-sesi]");
+    if (tombolSelesai && !dialog.open) {
+      bukaDetail(tombolSelesai);
+      return;
+    }
+    const tombolAktif = acara.target.closest("[data-detail-aktif]");
+    if (tombolAktif && !dialog.open) {
+      bukaDetailAktif(tombolAktif);
+    }
+  });
+  dialog.addEventListener("click", (acara) => {
+    if (acara.target === dialog) dialog.close();
+  });
+  dialog.addEventListener("close", () => {
+    permintaan?.abort();
+    hentikanPlayback?.();
+    hentikanPlayback = undefined;
+    peta?.remove();
+    peta = undefined;
+    konten.replaceChildren();
+    tombolPembuka?.focus({ preventScroll: true });
+  });
+}

@@ -8,17 +8,52 @@ from .models import AreaOperasi
 
 
 URL_OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
-KUNCI_CACHE_CUACA = "cuaca_koridor_tonasa_v2"
-KUNCI_CACHE_CUACA_CADANGAN = "cuaca_koridor_tonasa_cadangan_v2"
-KUNCI_CACHE_CUACA_GAGAL = "cuaca_koridor_tonasa_gagal_v2"
+URL_NOMINATIM_REVERSE = "https://nominatim.openstreetmap.org/reverse"
+KUNCI_CACHE_CUACA = "cuaca_koridor_tonasa_v3"
+KUNCI_CACHE_CUACA_CADANGAN = "cuaca_koridor_tonasa_cadangan_v3"
+KUNCI_CACHE_CUACA_GAGAL = "cuaca_koridor_tonasa_gagal_v3"
 TTL_SEGAR_DETIK = 900
 TTL_CADANGAN_DETIK = 21600
 TTL_GAGAL_DETIK = 90
+TTL_DAERAH_DETIK = 604800
 
 KOORDINAT_BAWAAN = {
     "muat": (-4.7849, 119.6192, "Tambang Tonasa"),
     "bongkar": (-4.8035, 119.5050, "Dermaga Biringkassi"),
 }
+LOKASI_DEFAULT_SOPIR = "Bungoro, Kab. Pangkep"
+
+# Peta referensi kecamatan & kabupaten/kota Sulawesi Selatan sebagai cadangan instan bila geocoder eksternal lambat/offline.
+DAFTAR_KECAMATAN_SULSEL = (
+    (-4.7849, 119.6192, 4.5, "Biring Ere, Kab. Pangkep"),
+    (-4.8035, 119.5050, 4.0, "Biringkassi, Kab. Pangkep"),
+    (-4.8065, 119.5610, 5.5, "Bungoro, Kab. Pangkep"),
+    (-4.8350, 119.5460, 5.5, "Pangkajene, Kab. Pangkep"),
+    (-4.8390, 119.5930, 6.0, "Minasatene, Kab. Pangkep"),
+    (-4.9010, 119.6290, 7.0, "Balocci, Kab. Pangkep"),
+    (-4.7560, 119.5490, 6.0, "Labakkang, Kab. Pangkep"),
+    (-4.7020, 119.5650, 6.5, "Ma'rang, Kab. Pangkep"),
+    (-4.6390, 119.5720, 6.5, "Segeri, Kab. Pangkep"),
+    (-4.5850, 119.5850, 6.5, "Mandalle, Kab. Pangkep"),
+    (-4.7750, 119.7250, 8.0, "Tondong Tallasa, Kab. Pangkep"),
+    (-4.9770, 119.5740, 7.5, "Bontoa, Kab. Maros"),
+    (-5.0050, 119.5720, 7.5, "Turikale, Kab. Maros"),
+    (-5.0640, 119.5520, 7.5, "Mandai, Kab. Maros"),
+    (-5.0950, 119.4950, 6.5, "Biringkanaya, Kota Makassar"),
+    (-5.1350, 119.4920, 6.0, "Tamalanrea, Kota Makassar"),
+)
+
+DAFTAR_KABUPATEN_SULSEL = (
+    (-4.7900, 119.5800, 26.0, "Kab. Pangkep"),
+    (-5.0100, 119.6200, 26.0, "Kab. Maros"),
+    (-5.1470, 119.4320, 16.0, "Kota Makassar"),
+    (-4.4100, 119.6200, 32.0, "Kab. Barru"),
+    (-4.0100, 119.6300, 16.0, "Kota Parepare"),
+    (-5.3100, 119.5500, 28.0, "Kab. Gowa"),
+    (-5.4200, 119.4500, 24.0, "Kab. Takalar"),
+    (-4.5400, 120.1500, 42.0, "Kab. Bone"),
+    (-4.3300, 119.8800, 28.0, "Kab. Soppeng"),
+)
 
 PETA_KODE_WMO = {
     0: ("Cerah", "cerah"),
@@ -76,7 +111,129 @@ def _normalisasi_koordinat_sopir(lat_mentah, lon_mentah):
     # Batas wajar wilayah Indonesia agar tidak dapat disalahgunakan untuk koordinat sembarang.
     if not (-12.0 <= lat <= 7.0 and 94.0 <= lon <= 142.0):
         return None
-    return round(lat, 2), round(lon, 2)
+    return round(lat, 3), round(lon, 3)
+
+
+def _format_kabupaten_kota(teks_mentah):
+    teks = (teks_mentah or "").strip()
+    if not teks:
+        return ""
+    rendah = teks.casefold()
+    if "pangkajene" in rendah or rendah == "pangkep":
+        return "Kab. Pangkep"
+    if rendah.startswith("kota "):
+        return f"Kota {teks[5:].strip()}"
+    if rendah.startswith("kabupaten "):
+        return f"Kab. {teks[10:].strip()}"
+    if rendah.startswith("kab. "):
+        return teks
+    return f"Kab. {teks}"
+
+
+def _bersihkan_nama_lokal(teks_mentah):
+    teks = (teks_mentah or "").strip()
+    for awalan in ("Kecamatan ", "Kec. ", "Kelurahan ", "Kel. ", "Desa "):
+        if teks.casefold().startswith(awalan.casefold()):
+            teks = teks[len(awalan) :].strip()
+    return teks
+
+
+def _cadangan_nama_wilayah(lat, lon):
+    terdekat_kec = None
+    jarak_min_kec = float("inf")
+    for lat_k, lon_k, radius_km, label in DAFTAR_KECAMATAN_SULSEL:
+        j = _jarak_km(lat, lon, lat_k, lon_k)
+        if j <= radius_km and j < jarak_min_kec:
+            jarak_min_kec = j
+            terdekat_kec = label
+    if terdekat_kec:
+        return terdekat_kec
+
+    terdekat_kab = None
+    jarak_min_kab = float("inf")
+    for lat_b, lon_b, radius_km, label in DAFTAR_KABUPATEN_SULSEL:
+        j = _jarak_km(lat, lon, lat_b, lon_b)
+        if j <= radius_km and j < jarak_min_kab:
+            jarak_min_kab = j
+            terdekat_kab = label
+    return terdekat_kab or LOKASI_DEFAULT_SOPIR
+
+
+def _nama_daerah_koordinat(lat, lon):
+    kunci = f"nama_daerah_cuaca_v1:{lat:.2f}:{lon:.2f}"
+    tersimpan = cache.get(kunci)
+    if isinstance(tersimpan, str) and tersimpan:
+        return tersimpan
+
+    kunci_gagal = "nama_daerah_cuaca_nominatim_gagal_v1"
+    if not cache.get(kunci_gagal):
+        try:
+            respons = requests.get(
+                URL_NOMINATIM_REVERSE,
+                params={
+                    "format": "jsonv2",
+                    "lat": f"{lat:.4f}",
+                    "lon": f"{lon:.4f}",
+                    "zoom": "14",
+                    "addressdetails": "1",
+                    "accept-language": "id",
+                },
+                timeout=2.2,
+                headers={
+                    "Accept": "application/json",
+                    "User-Agent": "TrackerClinkerTonasa/1.0 (https://tracker.dept-pmms.com)",
+                },
+            )
+            respons.raise_for_status()
+            data = respons.json()
+            alamat = data.get("address") if isinstance(data, dict) else None
+            if isinstance(alamat, dict):
+                daerah = ""
+                for kolom in (
+                    "village",
+                    "suburb",
+                    "town",
+                    "city_district",
+                    "municipality",
+                    "hamlet",
+                    "neighbourhood",
+                ):
+                    kandidat = _bersihkan_nama_lokal(alamat.get(kolom))
+                    if kandidat:
+                        daerah = kandidat
+                        break
+
+                kab_mentah = ""
+                if alamat.get("city"):
+                    kota = str(alamat["city"]).strip()
+                    kab_mentah = kota if kota.casefold().startswith("kota ") else f"Kota {kota}"
+                elif alamat.get("county") or alamat.get("regency"):
+                    kab_mentah = _format_kabupaten_kota(
+                        alamat.get("county") or alamat.get("regency")
+                    )
+                elif alamat.get("state_district"):
+                    kab_mentah = _format_kabupaten_kota(alamat.get("state_district"))
+
+                if daerah and kab_mentah and daerah.casefold() not in kab_mentah.casefold():
+                    label = f"{daerah}, {kab_mentah}"
+                elif kab_mentah:
+                    label = kab_mentah
+                elif daerah:
+                    label = daerah
+                elif alamat.get("state"):
+                    label = str(alamat["state"]).strip()
+                else:
+                    label = ""
+
+                if label:
+                    cache.set(kunci, label, timeout=TTL_DAERAH_DETIK)
+                    return label
+        except Exception:
+            cache.set(kunci_gagal, True, timeout=120)
+
+    cadangan = _cadangan_nama_wilayah(lat, lon)
+    cache.set(kunci, cadangan, timeout=3600)
+    return cadangan
 
 
 def _titik_koridor():
@@ -205,7 +362,7 @@ def _ambil_dasar_koridor():
             "diperbarui": f"{sekarang_wita:%H:%M} WITA",
             "tingkat": tingkat,
             "pesan_k3": pesan_k3,
-            "lokasi_anda": dict(info_muat),
+            "lokasi_anda": {**info_muat, "nama": LOKASI_DEFAULT_SOPIR},
             "muat": info_muat,
             "bongkar": info_bongkar,
         }
@@ -260,23 +417,19 @@ def ambil_cuaca_koridor_tonasa(lat_sopir=None, lon_sopir=None):
         return dasar
 
     lat_s, lon_s = koordinat
-    (lat_m, lon_m, nama_m), (lat_b, lon_b, nama_b) = _titik_koridor()
+    (lat_m, lon_m, _), (lat_b, lon_b, _) = _titik_koridor()
     jarak_muat = _jarak_km(lat_s, lon_s, lat_m, lon_m)
     jarak_bongkar = _jarak_km(lat_s, lon_s, lat_b, lon_b)
+    label_daerah = _nama_daerah_koordinat(lat_s, lon_s)
 
     if jarak_muat <= 3.5:
-        lokasi_anda = {**dasar["muat"], "nama": f"Di {nama_m}"}
+        lokasi_anda = {**dasar["muat"], "nama": label_daerah}
     elif jarak_bongkar <= 3.5:
-        lokasi_anda = {**dasar["bongkar"], "nama": f"Di {nama_b}"}
+        lokasi_anda = {**dasar["bongkar"], "nama": label_daerah}
     else:
-        label = (
-            "Jalur Hauling Pangkep"
-            if min(jarak_muat, jarak_bongkar) <= 18.0
-            else "Lokasi Anda"
-        )
-        lokasi_anda = _ambil_titik_lokal(lat_s, lon_s, label) or {
+        lokasi_anda = _ambil_titik_lokal(round(lat_s, 2), round(lon_s, 2), label_daerah) or {
             **dasar["muat"],
-            "nama": nama_m,
+            "nama": label_daerah,
         }
 
     tingkat, pesan_k3 = _susun_pesan_k3(lokasi_anda, dasar["muat"], dasar["bongkar"])

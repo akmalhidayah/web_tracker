@@ -44,6 +44,8 @@ from .telemetri import (
     data_monitoring_armada,
     jejak_gps_sesi,
     jejak_singkat_truk_aktif,
+    kalender_sesi_bulanan,
+    kartu_sesi_armada_harian,
     ringkasan_sesi_shift,
     sesi_shift_harian,
     sidik_jari_monitoring_armada,
@@ -373,6 +375,58 @@ def laporan_armada(request):
 
     kode_ekspeditur = ekspeditur.kode if ekspeditur is not None else filter_ekspeditur or None
     sesi_nyata = sesi_shift_harian(tanggal, kode_ekspeditur, cari, nama_ekspeditur)
+    kartu_armada = kartu_sesi_armada_harian(
+        tanggal,
+        hari_ini,
+        kode_ekspeditur,
+        cari,
+        nama_ekspeditur,
+        sesi_selesai=sesi_nyata,
+    )
+    url_monitoring = reverse("monitoring:monitoring")
+    for item in kartu_armada:
+        if item["aktif"]:
+            item["detail_aktif_json"] = json.dumps(
+                {
+                    "nomor": item["nomor"],
+                    "pengemudi": item["pengemudi"],
+                    "ekspeditur": item.get("ekspeditur_lengkap") or item["ekspeditur"],
+                    "mulai": item["mulai"].strftime("%d %b %Y, %H:%M WITA"),
+                    "durasi": item["durasi"],
+                    "ritase": item["ritase"],
+                    "muatan": item["estimasi_muatan"],
+                    "p2h": bool(item.get("p2h_layak")),
+                    "urlMonitoring": url_monitoring,
+                },
+                ensure_ascii=False,
+            )
+
+    kalender = kalender_sesi_bulanan(tanggal, hari_ini, kode_ekspeditur)
+
+    def _url_tanggal_laporan(tgl_target):
+        q_tgl = {"tanggal": tgl_target.isoformat()}
+        if ekspeditur is None and filter_ekspeditur:
+            q_tgl["ekspeditur"] = filter_ekspeditur
+        if cari:
+            q_tgl["q"] = cari
+        return reverse("monitoring:laporan_armada", query=q_tgl)
+
+    for baris_minggu in kalender["minggu"]:
+        for sel in baris_minggu:
+            if sel.get("dalam_bulan") and sel.get("bisa_diklik"):
+                sel["url"] = _url_tanggal_laporan(sel["tanggal"])
+
+    kalender["url_sebelum"] = _url_tanggal_laporan(kalender["tanggal_sebelum"])
+    kalender["url_berikut"] = (
+        _url_tanggal_laporan(kalender["tanggal_berikut"])
+        if kalender["tanggal_berikut"] is not None
+        else ""
+    )
+    kalender["url_hari_ini"] = _url_tanggal_laporan(hari_ini)
+
+    jumlah_aktif = sum(1 for item in kartu_armada if item["aktif"])
+    jumlah_selesai = len(sesi_nyata)
+
     analitik = analitik_cycle_time(tanggal, kode_ekspeditur, cari)
     query_ekspor = {"tanggal": tanggal.isoformat()}
     if ekspeditur is None and filter_ekspeditur:
@@ -391,6 +445,10 @@ def laporan_armada(request):
             "tab_ekspeditur": tab_ekspeditur,
             "filter_ekspeditur": filter_ekspeditur,
             "sesi": sesi_nyata,
+            "kartu_armada": kartu_armada,
+            "jumlah_aktif": jumlah_aktif,
+            "jumlah_selesai": jumlah_selesai,
+            "kalender": kalender,
             "analitik": analitik,
             "url_ekspor": reverse("monitoring:ekspor_laporan_armada", query=query_ekspor),
         },

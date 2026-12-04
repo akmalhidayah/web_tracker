@@ -363,6 +363,74 @@ class DashboardVendorTests(TestCase):
         self.assertEqual(respons.context["sesi"], [])
         self.assertContains(respons, "Belum ada data sesi")
 
+    def test_laporan_armada_kalender_bulanan_dan_kartu_sesi_aktif_hijau(self):
+        hari_ini = timezone.localdate()
+        self._buat_sesi_laporan_armada(hari_ini)
+        zona = timezone.get_current_timezone()
+
+        # Tambahkan satu sesi aktif (belum selesai) untuk vendor utama dan satu sesi 0-ritase kemarin.
+        sopir_aktif = Pengemudi.objects.create(nama="Kaharuddin", ekspeditur=self.ekspeditur)
+        dt_aktif = Truk.objects.create(nomor="DT-88", ekspeditur=self.ekspeditur, kapasitas=30)
+        SesiShift.objects.create(
+            kode="shf_aktif_dt88",
+            pengemudi=sopir_aktif,
+            truk=dt_aktif,
+            ekspeditur=self.ekspeditur,
+            instalasi=uuid4(),
+            mulai=timezone.now() - timedelta(minutes=25),
+            selesai=None,
+            ritase=1,
+        )
+        kemarin = hari_ini - timedelta(days=1)
+        if kemarin.month == hari_ini.month:
+            SesiShift.objects.create(
+                kode="shf_kemarin_nol",
+                pengemudi=sopir_aktif,
+                truk=dt_aktif,
+                ekspeditur=self.ekspeditur,
+                instalasi=uuid4(),
+                mulai=datetime.combine(kemarin, time(10, 0), tzinfo=zona),
+                selesai=datetime.combine(kemarin, time(10, 15), tzinfo=zona),
+                cara_selesai=SesiShift.CaraSelesai.MANUAL,
+                ritase=0,
+            )
+
+        alamat = reverse("monitoring:laporan_armada")
+        self.client.force_login(self.vendor)
+        respons = self.client.get(alamat)
+        self.assertEqual(respons.status_code, 200)
+
+        # Konteks `sesi` tetap berisi sesi selesai, sedangkan `kartu_armada` memuat sesi aktif di urutan awal.
+        self.assertEqual({s["nomor"] for s in respons.context["sesi"]}, {"DT-31", "DT-32"})
+        nomor_kartu = [k["nomor"] for k in respons.context["kartu_armada"]]
+        self.assertEqual(nomor_kartu[0], "DT-88")
+        self.assertTrue(respons.context["kartu_armada"][0]["aktif"])
+        self.assertEqual(respons.context["jumlah_aktif"], 1)
+        self.assertEqual(respons.context["jumlah_selesai"], 2)
+
+        # Kartu sesi aktif dirender dengan kelas hijau `is-aktif` dan atribut `data-detail-aktif`, serta tanpa SIM-99 / DT-07.
+        self.assertContains(respons, "fleet-unit-card is-aktif")
+        self.assertContains(respons, "data-detail-aktif=")
+        self.assertContains(respons, "fleet-cal-card")
+        self.assertNotContains(respons, "DT-07")
+        self.assertNotContains(respons, "SIM-99")
+
+        # Indikator kalender bulanan menandai hari ini sebagai `hijau` dan kemarin (0 ritase) sebagai `abu`.
+        sel_per_tgl = {
+            sel["tanggal"]: sel
+            for baris in respons.context["kalender"]["minggu"]
+            for sel in baris
+            if sel.get("dalam_bulan")
+        }
+        self.assertEqual(sel_per_tgl[hari_ini]["indikator"], "hijau")
+        self.assertTrue(sel_per_tgl[hari_ini]["dipilih"])
+        if kemarin.month == hari_ini.month:
+            self.assertEqual(sel_per_tgl[kemarin]["indikator"], "abu")
+
+        # Pencarian nama sopir tetap menyaring kartu unit meskipun nama sopir tidak ditampilkan di wajah kartu.
+        cari_aktif = self.client.get(alamat, {"q": "kaharuddin"})
+        self.assertEqual([k["nomor"] for k in cari_aktif.context["kartu_armada"]], ["DT-88"])
+
     def test_laporan_vendor_tersimpan_permanen_dan_terbaca_admin(self):
         self.client.force_login(self.vendor)
         buat = reverse("monitoring:buat_laporan")

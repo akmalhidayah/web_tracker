@@ -505,14 +505,14 @@ class TelemetriDanShiftTests(TestCase):
         respons = self.client.get(reverse("api_versi_aplikasi_sopir"))
         self.assertEqual(respons.status_code, 200)
         data = respons.json()
-        self.assertEqual(data["versi"], "1.0.8")
-        self.assertEqual(data["build"], 10)
+        self.assertEqual(data["versi"], "1.0.9")
+        self.assertEqual(data["build"], 11)
         if data["tersedia"]:
             self.assertTrue(data["url_unduh"].endswith(reverse("monitoring:unduh_apk")))
 
         masuk_html = self.client.get(reverse("monitoring:masuk"))
         self.assertEqual(masuk_html.status_code, 200)
-        self.assertContains(masuk_html, "Versi 1.0.8")
+        self.assertContains(masuk_html, "Versi 1.0.9")
         self.assertContains(masuk_html, "data-toggle-tema")
         self.assertContains(masuk_html, "tema.js")
 
@@ -869,11 +869,25 @@ class TelemetriDanShiftTests(TestCase):
                 "hourly": {"precipitation_probability": [50] * 24},
             },
         ]
-        respons_palsu = Mock()
-        respons_palsu.raise_for_status.return_value = None
-        respons_palsu.json.return_value = contoh_open_meteo
+        def efek_http(url, *args, **kwargs):
+            m = Mock()
+            m.raise_for_status.return_value = None
+            if "nominatim" in url:
+                lat_q = float(kwargs.get("params", {}).get("lat", "0"))
+                if abs(lat_q - (-4.42)) < 0.05:
+                    m.json.return_value = {"address": {"county": "Barru"}}
+                else:
+                    m.json.return_value = {
+                        "address": {
+                            "village": "Biringkassi",
+                            "county": "Pangkajene dan Kepulauan",
+                        }
+                    }
+            else:
+                m.json.return_value = contoh_open_meteo
+            return m
 
-        with patch("monitoring.cuaca.requests.get", return_value=respons_palsu) as panggil_http:
+        with patch("monitoring.cuaca.requests.get", side_effect=efek_http) as panggil_http:
             r1 = self.client.get(
                 reverse("api_cuaca_sopir"), HTTP_AUTHORIZATION=f"Bearer {token}"
             )
@@ -885,30 +899,46 @@ class TelemetriDanShiftTests(TestCase):
             self.assertEqual(data["muat"]["suhu_c"], 28)
             self.assertEqual(data["muat"]["kondisi"], "Hujan sedang")
             self.assertEqual(data["bongkar"]["suhu_c"], 29)
-            self.assertEqual(data["lokasi_anda"]["nama"], "Tambang Tonasa")
+            self.assertEqual(data["lokasi_anda"]["nama"], "Bungoro, Kab. Pangkep")
+            self.assertNotIn("Jalur Hauling", data["lokasi_anda"]["nama"])
             self.assertEqual(panggil_http.call_count, 1)
 
-            # Koordinat sopir di dekat Dermaga Biringkassi langsung memetakan lokasi_anda ke Dermaga tanpa panggil HTTP tambahan.
+            # Koordinat di Biringkassi menampilkan nama daerah + kabupaten asli (bukan 'Jalur Hauling').
             r_dermaga = self.client.get(
                 reverse("api_cuaca_sopir"),
                 {"lat": "-4.80", "lon": "119.51"},
                 HTTP_AUTHORIZATION=f"Bearer {token}",
             ).json()
-            self.assertIn("Biringkassi", r_dermaga["lokasi_anda"]["nama"])
-            self.assertEqual(panggil_http.call_count, 1)
+            self.assertEqual(r_dermaga["lokasi_anda"]["nama"], "Biringkassi, Kab. Pangkep")
 
-            # Endpoint cuaca web memakai cache yang sama tanpa memukul API eksternal ulang.
+            # Bila nama desa/kecamatan tidak terbaca, otomatis menampilkan nama Kabupaten.
+            r_kab = self.client.get(
+                reverse("api_cuaca_sopir"),
+                {"lat": "-4.42", "lon": "119.62"},
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+            ).json()
+            self.assertEqual(r_kab["lokasi_anda"]["nama"], "Kab. Barru")
+            self.assertNotIn("Jalur Hauling", r_kab["lokasi_anda"]["nama"])
+
+            # Endpoint cuaca web memakai cache koridor yang sama tanpa memukul API eksternal ulang.
+            jml_sebelum_web = panggil_http.call_count
             self.client.force_login(self.admin)
             r_web = self.client.get(reverse("monitoring:cuaca_operasional"))
             self.assertEqual(r_web.status_code, 200)
             self.assertEqual(r_web.json()["muat"]["suhu_c"], 28)
-            self.assertEqual(panggil_http.call_count, 1)
+            self.assertEqual(panggil_http.call_count, jml_sebelum_web)
 
-        # Jika cache segar habis dan jaringan eksternal timeout, tetap kembalikan cadangan dengan aman.
-        cache.delete("cuaca_koridor_tonasa_v2")
+        # Jika cache segar habis dan jaringan eksternal timeout, tetap kembalikan cadangan + nama wilayah lokal dengan aman.
+        cache.delete("cuaca_koridor_tonasa_v3")
+        cache.delete("nama_daerah_cuaca_v1:-4.84:119.55")
         with patch("monitoring.cuaca.requests.get", side_effect=OSError("timeout")):
             r_cadangan = self.client.get(
-                reverse("api_cuaca_sopir"), HTTP_AUTHORIZATION=f"Bearer {token}"
+                reverse("api_cuaca_sopir"),
+                {"lat": "-4.84", "lon": "119.55"},
+                HTTP_AUTHORIZATION=f"Bearer {token}",
             )
             self.assertEqual(r_cadangan.status_code, 200)
-            self.assertTrue(r_cadangan.json()["tersedia"])
+            isi_cadangan = r_cadangan.json()
+            self.assertTrue(isi_cadangan["tersedia"])
+            self.assertIn("Kab. Pangkep", isi_cadangan["lokasi_anda"]["nama"])
+            self.assertNotIn("Jalur Hauling", isi_cadangan["lokasi_anda"]["nama"])

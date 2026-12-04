@@ -301,4 +301,22 @@
       }
     });
   }
+
+  const inputCariKartu = document.querySelector('[data-cari-kartu-armada]');
+  if (inputCariKartu) {
+    const daftarKartu = Array.from(document.querySelectorAll('.fleet-unit-card[data-kata-cari]'));
+    const pesanKosong = document.querySelector('[data-kosong-filter-kartu]');
+    const saringKartu = () => {
+      if (daftarKartu.length === 0) return;
+      const kata = inputCariKartu.value.trim().toLowerCase();
+      let tampil = 0;
+      for (const kartu of daftarKartu) {
+        const cocok = !kata || (kartu.dataset.kataCari || '').includes(kata);
+        kartu.hidden = !cocok;
+        if (cocok) tampil += 1;
+      }
+      if (pesanKosong) pesanKosong.hidden = tampil > 0;
+    };
+    inputCariKartu.addEventListener('input', saringKartu);
+  }
 })();
