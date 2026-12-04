@@ -1613,6 +1613,9 @@ body:has(.sesi-detail[open]) { overflow: hidden; }
   min-height: 0;
   padding-block: 12px 14px;
 }
+.fleet-report-main .panel {
+  box-shadow: none;
+}
 .fleet-report-main > .report-heading {
   flex: none;
   margin-bottom: 12px;
@@ -1775,14 +1778,12 @@ a.fleet-cal-day:hover:not(.is-selected) {
   border-color: #4b3bc6;
   background: linear-gradient(160deg, #5c4ce3 0%, #3a2d9c 100%);
   color: #fff;
-  box-shadow: 0 6px 14px rgb(68 53 186 / 35%);
 }
 .fleet-cal-day.is-selected .fleet-cal-num { font-weight: 800; }
 .fleet-cal-day.is-selected .fleet-cal-bar.is-hijau {
   width: 5px;
   height: 5px;
   background: #4ade80;
-  box-shadow: 0 0 6px #4ade8099;
 }
 .fleet-cal-day.is-selected .fleet-cal-bar.is-abu,
 .fleet-cal-day.is-selected .fleet-cal-dot {
@@ -1828,11 +1829,9 @@ a.fleet-cal-day:hover:not(.is-selected) {
 }
 .fleet-key-swatch.is-aktif {
   background: #10b981;
-  box-shadow: 0 0 0 2px #d1fae5;
 }
 .fleet-key-swatch.is-selesai {
   background: var(--chrome);
-  box-shadow: 0 0 0 2px var(--chrome-light);
 }
 
 .fleet-board-col {
@@ -1886,7 +1885,6 @@ a.fleet-cal-day:hover:not(.is-selected) {
   border-color: #2f266e;
   background: #2f266e;
   color: #fff;
-  box-shadow: 0 2px 8px rgb(47 38 110 / 22%);
 }
 .fleet-search-form {
   position: relative;
@@ -1995,13 +1993,11 @@ a.fleet-cal-day:hover:not(.is-selected) {
   text-align: left;
   font: inherit;
   cursor: pointer;
-  transition: transform .14s ease, border-color .14s ease, box-shadow .14s ease, background-color .14s ease;
+  transition: border-color .14s ease, background-color .14s ease;
 }
 .fleet-unit-card[hidden] { display: none; }
 .fleet-unit-card:hover {
   border-color: var(--card-hover-border);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgb(28 35 58 / 8%);
 }
 .fleet-unit-card:focus-visible {
   outline: 2px solid var(--chrome);
@@ -2026,10 +2022,6 @@ a.fleet-cal-day:hover:not(.is-selected) {
   --icon-ink: #ffffff;
   --code-ink: #064e3b;
   --meta-ink: #047857;
-  box-shadow: 0 3px 10px rgb(16 185 129 / 12%);
-}
-.fleet-unit-card.is-aktif:hover {
-  box-shadow: 0 6px 14px rgb(16 185 129 / 20%);
 }
 .fleet-unit-card.is-perlu-dicek::after {
   content: "";
@@ -2857,7 +2849,7 @@ a.fleet-cal-day:hover:not(.is-selected) {
 :root[data-tema="gelap"] .fleet-cal-day.is-future .fleet-cal-dot { background: #263246; }
 :root[data-tema="gelap"] .fleet-cal-bar.is-abu { background: #475569; }
 :root[data-tema="gelap"] .fleet-cal-dot { background: #334155; }
-:root[data-tema="gelap"] .fleet-key-swatch.is-aktif { box-shadow: 0 0 0 2px #064e3b; }
+:root[data-tema="gelap"] .fleet-report-main .panel { box-shadow: none; }
 :root[data-tema="gelap"] .fleet-board-tabs a[aria-current] {
   border-color: var(--chrome);
   background: var(--btn-brand-bg);
