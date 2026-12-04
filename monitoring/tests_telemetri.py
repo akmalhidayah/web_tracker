@@ -812,3 +812,21 @@ class TelemetriDanShiftTests(TestCase):
             sheet1_xml = arsip.read("xl/worksheets/sheet1.xml").decode("utf-8")
             self.assertIn("Pemeriksaan K3 (P2H)", sheet1_xml)
             self.assertIn("Terverifikasi", sheet1_xml)
+
+    def test_info_versi_aplikasi_sopir_selalu_https_di_domain_publik_belakang_proxy(self):
+        from django.test import override_settings
+
+        url = reverse("api_versi_aplikasi_sopir")
+        lokal = self.client.get(url).json()
+        self.assertIn("versi", lokal)
+        self.assertIn("build", lokal)
+        if lokal["tersedia"]:
+            self.assertTrue(lokal["url_unduh"].startswith("http://testserver/"))
+
+        with override_settings(
+            DEBUG=False,
+            ALLOWED_HOSTS=["tracker.dept-pmms.com", "testserver"],
+        ):
+            publik = self.client.get(url, HTTP_HOST="tracker.dept-pmms.com").json()
+            if publik["tersedia"]:
+                self.assertEqual(publik["url_unduh"], "https://tracker.dept-pmms.com/unduh/")

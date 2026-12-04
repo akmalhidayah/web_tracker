@@ -329,6 +329,25 @@ class KonfigurasiGoogleSopir(ApiSopir):
         return Response({"client_id": settings.GOOGLE_CLIENT_ID or None})
 
 
+_HOST_LOKAL_APK = {"localhost", "127.0.0.1", "::1", "10.0.2.2", "testserver"}
+
+
+def _url_unduh_apk_publik(request):
+    url = request.build_absolute_uri(reverse("monitoring:unduh_apk"))
+    if not url.startswith("http://"):
+        return url
+    host_penuh = request.get_host()
+    host_tanpa_port = host_penuh.split(":", 1)[0].strip("[]").lower()
+    proto_forwarded = (request.META.get("HTTP_X_FORWARDED_PROTO") or "").split(",", 1)[0].strip().lower()
+    cf_visitor = (request.META.get("HTTP_CF_VISITOR") or "").lower()
+    origin_https_terpercaya = f"https://{host_penuh}" in getattr(settings, "CSRF_TRUSTED_ORIGINS", ())
+    lewat_https = proto_forwarded == "https" or '"https"' in cf_visitor or origin_https_terpercaya
+    domain_publik_produksi = not settings.DEBUG and host_tanpa_port not in _HOST_LOKAL_APK
+    if lewat_https or domain_publik_produksi:
+        return "https://" + url[len("http://") :]
+    return url
+
+
 class InfoVersiAplikasiSopir(ApiSopir):
     authentication_classes = ()
     permission_classes = ()
@@ -336,11 +355,7 @@ class InfoVersiAplikasiSopir(ApiSopir):
 
     def get(self, request):
         info = info_apk_sopir()
-        url_unduh = (
-            request.build_absolute_uri(reverse("monitoring:unduh_apk"))
-            if info["apk_tersedia"]
-            else None
-        )
+        url_unduh = _url_unduh_apk_publik(request) if info["apk_tersedia"] else None
         return Response(
             {
                 "tersedia": info["apk_tersedia"],
