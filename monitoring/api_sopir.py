@@ -371,8 +371,13 @@ class InfoVersiAplikasiSopir(ApiSopir):
 class CuacaRuteSopir(ApiSopir):
     throttle_classes = (BatasTelemetriSopir,)
 
-    def get(self, _request):
-        return Response(ambil_cuaca_koridor_tonasa())
+    def get(self, request):
+        return Response(
+            ambil_cuaca_koridor_tonasa(
+                lat_sopir=request.query_params.get("lat"),
+                lon_sopir=request.query_params.get("lon"),
+            )
+        )
 
 
 class MasukGoogleSopir(ApiGoogleSopir):

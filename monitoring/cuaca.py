@@ -1,3 +1,5 @@
+import math
+
 import requests
 from django.core.cache import cache
 from django.utils import timezone
@@ -6,9 +8,9 @@ from .models import AreaOperasi
 
 
 URL_OPEN_METEO = "https://api.open-meteo.com/v1/forecast"
-KUNCI_CACHE_CUACA = "cuaca_koridor_tonasa_v1"
-KUNCI_CACHE_CUACA_CADANGAN = "cuaca_koridor_tonasa_cadangan_v1"
-KUNCI_CACHE_CUACA_GAGAL = "cuaca_koridor_tonasa_gagal_v1"
+KUNCI_CACHE_CUACA = "cuaca_koridor_tonasa_v2"
+KUNCI_CACHE_CUACA_CADANGAN = "cuaca_koridor_tonasa_cadangan_v2"
+KUNCI_CACHE_CUACA_GAGAL = "cuaca_koridor_tonasa_gagal_v2"
 TTL_SEGAR_DETIK = 900
 TTL_CADANGAN_DETIK = 21600
 TTL_GAGAL_DETIK = 90
@@ -39,8 +41,8 @@ PETA_KODE_WMO = {
     73: ("Hujan es", "hujan_lebat"),
     75: ("Hujan es lebat", "hujan_lebat"),
     77: ("Butiran es", "hujan"),
-    80: ("Hujan lokal ringan", "hujan"),
-    81: ("Hujan lokal sedang", "hujan"),
+    80: ("Hujan lokal", "hujan"),
+    81: ("Hujan sedang", "hujan"),
     82: ("Hujan deras", "hujan_lebat"),
     85: ("Hujan deras", "hujan_lebat"),
     86: ("Hujan sangat deras", "hujan_lebat"),
@@ -48,6 +50,33 @@ PETA_KODE_WMO = {
     96: ("Badai petir", "petir"),
     99: ("Badai petir lebat", "petir"),
 }
+
+
+def _jarak_km(lat1, lon1, lat2, lon2):
+    rad = math.pi / 180.0
+    dlat = (lat2 - lat1) * rad
+    dlon = (lon2 - lon1) * rad
+    a = (
+        math.sin(dlat / 2) ** 2
+        + math.cos(lat1 * rad) * math.cos(lat2 * rad) * math.sin(dlon / 2) ** 2
+    )
+    return 6371.0 * 2 * math.atan2(math.sqrt(a), math.sqrt(max(0.0, 1.0 - a)))
+
+
+def _normalisasi_koordinat_sopir(lat_mentah, lon_mentah):
+    if lat_mentah is None or lon_mentah is None:
+        return None
+    try:
+        lat = float(lat_mentah)
+        lon = float(lon_mentah)
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(lat) and math.isfinite(lon)):
+        return None
+    # Batas wajar wilayah Indonesia agar tidak dapat disalahgunakan untuk koordinat sembarang.
+    if not (-12.0 <= lat <= 7.0 and 94.0 <= lon <= 142.0):
+        return None
+    return round(lat, 2), round(lon, 2)
 
 
 def _titik_koridor():
@@ -96,11 +125,12 @@ def _urai_titik_cuaca(item, nama_lokasi, jam_wita):
     }
 
 
-def _susun_pesan_k3(muat, bongkar):
-    kategori_set = {muat["kategori"], bongkar["kategori"]}
-    peluang_maks = max(muat["peluang_hujan"], bongkar["peluang_hujan"])
-    angin_maks = max(muat["angin_kmh"], bongkar["angin_kmh"])
-    suhu_maks = max(muat["suhu_c"], bongkar["suhu_c"])
+def _susun_pesan_k3(*daftar_titik):
+    valid = [t for t in daftar_titik if isinstance(t, dict)]
+    kategori_set = {t["kategori"] for t in valid}
+    peluang_maks = max((t["peluang_hujan"] for t in valid), default=0)
+    angin_maks = max((t["angin_kmh"] for t in valid), default=0)
+    suhu_maks = max((t["suhu_c"] for t in valid), default=28)
 
     if kategori_set & {"petir", "hujan_lebat"}:
         return (
@@ -133,14 +163,14 @@ def _susun_pesan_k3(muat, bongkar):
     )
 
 
-def ambil_cuaca_koridor_tonasa():
+def _ambil_dasar_koridor():
     segar = cache.get(KUNCI_CACHE_CUACA)
     if isinstance(segar, dict):
         return segar
 
     if cache.get(KUNCI_CACHE_CUACA_GAGAL):
         cadangan = cache.get(KUNCI_CACHE_CUACA_CADANGAN)
-        return cadangan if isinstance(cadangan, dict) else {"tersedia": False}
+        return cadangan if isinstance(cadangan, dict) else None
 
     (lat_m, lon_m, nama_m), (lat_b, lon_b, nama_b) = _titik_koridor()
     try:
@@ -175,6 +205,7 @@ def ambil_cuaca_koridor_tonasa():
             "diperbarui": f"{sekarang_wita:%H:%M} WITA",
             "tingkat": tingkat,
             "pesan_k3": pesan_k3,
+            "lokasi_anda": dict(info_muat),
             "muat": info_muat,
             "bongkar": info_bongkar,
         }
@@ -184,4 +215,74 @@ def ambil_cuaca_koridor_tonasa():
     except Exception:
         cache.set(KUNCI_CACHE_CUACA_GAGAL, True, timeout=TTL_GAGAL_DETIK)
         cadangan = cache.get(KUNCI_CACHE_CUACA_CADANGAN)
-        return cadangan if isinstance(cadangan, dict) else {"tersedia": False}
+        return cadangan if isinstance(cadangan, dict) else None
+
+
+def _ambil_titik_lokal(lat_bulat, lon_bulat, label_lokasi):
+    kunci = f"cuaca_lokal_v2:{lat_bulat:.2f}:{lon_bulat:.2f}"
+    segar = cache.get(kunci)
+    if isinstance(segar, dict):
+        return {**segar, "nama": label_lokasi}
+    if cache.get(KUNCI_CACHE_CUACA_GAGAL):
+        return None
+    try:
+        respons = requests.get(
+            URL_OPEN_METEO,
+            params={
+                "latitude": f"{lat_bulat:.2f}",
+                "longitude": f"{lon_bulat:.2f}",
+                "current": "temperature_2m,weather_code,wind_speed_10m,is_day",
+                "hourly": "precipitation_probability",
+                "forecast_days": "1",
+                "timezone": "Asia/Makassar",
+            },
+            timeout=3.0,
+            headers={"Accept": "application/json", "User-Agent": "TrackerClinkerTonasa/1.0"},
+        )
+        respons.raise_for_status()
+        mentah = respons.json()
+        objek = mentah[0] if isinstance(mentah, list) and mentah else mentah
+        info = _urai_titik_cuaca(objek, label_lokasi, timezone.localtime().hour)
+        if info is not None:
+            cache.set(kunci, info, timeout=TTL_SEGAR_DETIK)
+        return info
+    except Exception:
+        return None
+
+
+def ambil_cuaca_koridor_tonasa(lat_sopir=None, lon_sopir=None):
+    dasar = _ambil_dasar_koridor()
+    if dasar is None:
+        return {"tersedia": False}
+
+    koordinat = _normalisasi_koordinat_sopir(lat_sopir, lon_sopir)
+    if koordinat is None:
+        return dasar
+
+    lat_s, lon_s = koordinat
+    (lat_m, lon_m, nama_m), (lat_b, lon_b, nama_b) = _titik_koridor()
+    jarak_muat = _jarak_km(lat_s, lon_s, lat_m, lon_m)
+    jarak_bongkar = _jarak_km(lat_s, lon_s, lat_b, lon_b)
+
+    if jarak_muat <= 3.5:
+        lokasi_anda = {**dasar["muat"], "nama": f"Di {nama_m}"}
+    elif jarak_bongkar <= 3.5:
+        lokasi_anda = {**dasar["bongkar"], "nama": f"Di {nama_b}"}
+    else:
+        label = (
+            "Jalur Hauling Pangkep"
+            if min(jarak_muat, jarak_bongkar) <= 18.0
+            else "Lokasi Anda"
+        )
+        lokasi_anda = _ambil_titik_lokal(lat_s, lon_s, label) or {
+            **dasar["muat"],
+            "nama": nama_m,
+        }
+
+    tingkat, pesan_k3 = _susun_pesan_k3(lokasi_anda, dasar["muat"], dasar["bongkar"])
+    return {
+        **dasar,
+        "tingkat": tingkat,
+        "pesan_k3": pesan_k3,
+        "lokasi_anda": lokasi_anda,
+    }

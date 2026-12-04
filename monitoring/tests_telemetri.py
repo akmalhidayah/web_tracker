@@ -505,14 +505,14 @@ class TelemetriDanShiftTests(TestCase):
         respons = self.client.get(reverse("api_versi_aplikasi_sopir"))
         self.assertEqual(respons.status_code, 200)
         data = respons.json()
-        self.assertEqual(data["versi"], "1.0.7")
-        self.assertEqual(data["build"], 9)
+        self.assertEqual(data["versi"], "1.0.8")
+        self.assertEqual(data["build"], 10)
         if data["tersedia"]:
             self.assertTrue(data["url_unduh"].endswith(reverse("monitoring:unduh_apk")))
 
         masuk_html = self.client.get(reverse("monitoring:masuk"))
         self.assertEqual(masuk_html.status_code, 200)
-        self.assertContains(masuk_html, "Versi 1.0.7")
+        self.assertContains(masuk_html, "Versi 1.0.8")
         self.assertContains(masuk_html, "data-toggle-tema")
         self.assertContains(masuk_html, "tema.js")
 
@@ -885,6 +885,16 @@ class TelemetriDanShiftTests(TestCase):
             self.assertEqual(data["muat"]["suhu_c"], 28)
             self.assertEqual(data["muat"]["kondisi"], "Hujan sedang")
             self.assertEqual(data["bongkar"]["suhu_c"], 29)
+            self.assertEqual(data["lokasi_anda"]["nama"], "Tambang Tonasa")
+            self.assertEqual(panggil_http.call_count, 1)
+
+            # Koordinat sopir di dekat Dermaga Biringkassi langsung memetakan lokasi_anda ke Dermaga tanpa panggil HTTP tambahan.
+            r_dermaga = self.client.get(
+                reverse("api_cuaca_sopir"),
+                {"lat": "-4.80", "lon": "119.51"},
+                HTTP_AUTHORIZATION=f"Bearer {token}",
+            ).json()
+            self.assertIn("Biringkassi", r_dermaga["lokasi_anda"]["nama"])
             self.assertEqual(panggil_http.call_count, 1)
 
             # Endpoint cuaca web memakai cache yang sama tanpa memukul API eksternal ulang.
@@ -895,7 +905,7 @@ class TelemetriDanShiftTests(TestCase):
             self.assertEqual(panggil_http.call_count, 1)
 
         # Jika cache segar habis dan jaringan eksternal timeout, tetap kembalikan cadangan dengan aman.
-        cache.delete("cuaca_koridor_tonasa_v1")
+        cache.delete("cuaca_koridor_tonasa_v2")
         with patch("monitoring.cuaca.requests.get", side_effect=OSError("timeout")):
             r_cadangan = self.client.get(
                 reverse("api_cuaca_sopir"), HTTP_AUTHORIZATION=f"Bearer {token}"
