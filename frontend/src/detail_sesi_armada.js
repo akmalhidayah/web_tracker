@@ -8,6 +8,7 @@ const warnaJeda = "#a85d0b";
 let tombolPembuka;
 let permintaan;
 let peta;
+let hentikanPlayback;
 
 function tampilkanPesan(teks) {
   const pesan = document.createElement("p");
@@ -52,6 +53,115 @@ function isiPeta(wadah, segmen) {
   }
 }
 
+function pasangPlayback(titikWaktu) {
+  const panelPlayback = konten.querySelector("[data-playback-sesi]");
+  if (!panelPlayback || !peta || !Array.isArray(titikWaktu) || titikWaktu.length < 2) return;
+
+  const tombolToggle = panelPlayback.querySelector("[data-playback-toggle]");
+  const slider = panelPlayback.querySelector("[data-playback-slider]");
+  const tombolSpeed = panelPlayback.querySelector("[data-playback-speed]");
+  const labelWaktu = panelPlayback.querySelector("[data-playback-waktu]");
+  const labelKecepatan = panelPlayback.querySelector("[data-playback-kecepatan]");
+
+  const daftarKecepatan = [1, 2, 4];
+  let indeksKecepatan = 0;
+  let posisiFloat = 0;
+  let sedangPutar = false;
+  let animId = null;
+  let waktuFrameSebelumnya = 0;
+
+  const elemenPin = document.createElement("div");
+  elemenPin.className = "pin-playback-inti";
+  const markerPlayback = L.marker([titikWaktu[0][0], titikWaktu[0][1]], {
+    icon: L.divIcon({
+      className: "pin-playback-truk",
+      html: elemenPin,
+      iconSize: [22, 22],
+      iconAnchor: [11, 11],
+    }),
+    zIndexOffset: 900,
+    interactive: false,
+  }).addTo(peta);
+
+  function perbaruiTampilan(indeksFloat) {
+    const maks = titikWaktu.length - 1;
+    const terkunci = Math.max(0, Math.min(maks, indeksFloat));
+    const idxBawah = Math.floor(terkunci);
+    const idxAtas = Math.min(maks, idxBawah + 1);
+    const fraksi = terkunci - idxBawah;
+
+    const a = titikWaktu[idxBawah];
+    const b = titikWaktu[idxAtas];
+    const lat = a[0] + (b[0] - a[0]) * fraksi;
+    const lon = a[1] + (b[1] - a[1]) * fraksi;
+    markerPlayback.setLatLng([lat, lon]);
+
+    const idxBulat = Math.round(terkunci);
+    const info = titikWaktu[idxBulat];
+    slider.value = String(idxBulat);
+    labelWaktu.textContent = `Pukul ${info[2]} WITA`;
+    labelKecepatan.textContent = `${info[3]} km/j · Titik ${idxBulat + 1}/${titikWaktu.length}`;
+  }
+
+  function aturStatusPutar(putar) {
+    sedangPutar = putar;
+    tombolToggle.setAttribute("aria-pressed", String(putar));
+    tombolToggle.textContent = putar ? "⏸ Jeda" : "▶ Putar";
+    if (!putar && animId !== null) {
+      window.cancelAnimationFrame(animId);
+      animId = null;
+    }
+  }
+
+  function langkahAnimasi(kini) {
+    if (!sedangPutar) return;
+    const dtDetik = Math.min(0.1, Math.max(0, (kini - waktuFrameSebelumnya) / 1000));
+    waktuFrameSebelumnya = kini;
+    // Kecepatan dasar ~8 titik/detik (sekitar 12-20 detik untuk satu rute penuh pada 1x).
+    const lajuTitikPerDetik = Math.max(4, Math.min(24, titikWaktu.length / 18)) * daftarKecepatan[indeksKecepatan];
+    posisiFloat += dtDetik * lajuTitikPerDetik;
+
+    if (posisiFloat >= titikWaktu.length - 1) {
+      posisiFloat = titikWaktu.length - 1;
+      perbaruiTampilan(posisiFloat);
+      aturStatusPutar(false);
+      return;
+    }
+    perbaruiTampilan(posisiFloat);
+    animId = window.requestAnimationFrame(langkahAnimasi);
+  }
+
+  tombolToggle.addEventListener("click", () => {
+    if (sedangPutar) {
+      aturStatusPutar(false);
+      return;
+    }
+    if (posisiFloat >= titikWaktu.length - 1) {
+      posisiFloat = 0;
+      perbaruiTampilan(0);
+    }
+    aturStatusPutar(true);
+    waktuFrameSebelumnya = performance.now();
+    animId = window.requestAnimationFrame(langkahAnimasi);
+  });
+
+  slider.addEventListener("input", () => {
+    posisiFloat = Number(slider.value) || 0;
+    perbaruiTampilan(posisiFloat);
+  });
+
+  tombolSpeed.addEventListener("click", () => {
+    indeksKecepatan = (indeksKecepatan + 1) % daftarKecepatan.length;
+    tombolSpeed.textContent = `${daftarKecepatan[indeksKecepatan]}×`;
+  });
+
+  perbaruiTampilan(0);
+  hentikanPlayback = () => {
+    aturStatusPutar(false);
+    markerPlayback.remove();
+  };
+}
+
 async function bukaDetail(tombol) {
   tombolPembuka = tombol;
   const pengendali = new AbortController();
@@ -77,15 +187,27 @@ async function bukaDetail(tombol) {
   }
   if (!dialog.open || pengendali.signal.aborted) return;
 
+  hentikanPlayback?.();
+  hentikanPlayback = undefined;
+  peta?.remove();
+  peta = undefined;
   konten.innerHTML = html;
   const wadah = konten.querySelector("[data-peta-sesi]");
   if (wadah) {
     try {
       isiPeta(wadah, JSON.parse(konten.querySelector("#data-jejak-sesi").textContent));
+      const skripWaktu = konten.querySelector("#data-titik-waktu-sesi");
+      if (skripWaktu) {
+        pasangPlayback(JSON.parse(skripWaktu.textContent));
+      }
     } catch {
+      hentikanPlayback?.();
+      hentikanPlayback = undefined;
       peta?.remove();
       peta = undefined;
       wadah.hidden = true;
+      const panelPlayback = konten.querySelector("[data-playback-sesi]");
+      if (panelPlayback) panelPlayback.hidden = true;
       const pesan = konten.querySelector("[data-pesan-peta]");
       pesan.textContent = "Peta jejak GPS gagal dimuat.";
       pesan.hidden = false;
@@ -103,6 +225,8 @@ dialog.addEventListener("click", (acara) => {
 });
 dialog.addEventListener("close", () => {
   permintaan?.abort();
+  hentikanPlayback?.();
+  hentikanPlayback = undefined;
   peta?.remove();
   peta = undefined;
   konten.replaceChildren();

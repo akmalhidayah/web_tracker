@@ -37,6 +37,8 @@ from .templatetags.aset import aset_versi
 KUNCI_ALUR_GOOGLE = "alur_google"
 MASA_ALUR_GOOGLE = 600
 ASET_APK_SOPIR = "monitoring/unduhan/Tracker-Clinker-Tonasa.apk"
+VERSI_APK_TERBARU = "1.0.5"
+BUILD_APK_TERBARU = 7
 
 
 def info_apk_sopir():
@@ -45,11 +47,18 @@ def info_apk_sopir():
         calon = Path(settings.STATIC_ROOT) / ASET_APK_SOPIR
         jalur = str(calon) if calon.is_file() else None
     if not jalur:
-        return {"apk_tersedia": False, "apk_ukuran": ""}
+        return {
+            "apk_tersedia": False,
+            "apk_ukuran": "",
+            "apk_versi": VERSI_APK_TERBARU,
+            "apk_build": BUILD_APK_TERBARU,
+        }
     ukuran_mb = Path(jalur).stat().st_size / (1024 * 1024)
     return {
         "apk_tersedia": True,
         "apk_ukuran": f"{number_format(ukuran_mb, decimal_pos=1)} MB",
+        "apk_versi": VERSI_APK_TERBARU,
+        "apk_build": BUILD_APK_TERBARU,
     }
 
 

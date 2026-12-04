@@ -47,6 +47,33 @@
       {% endif %}
       {% if jejak.jumlah_jeda %}<li><span class="jejak-tanda-jeda"></span>Jejak terputus</li>{% endif %}
     </ul>
+    {% if jejak.titik_waktu|length > 1 %}
+      <div class="sesi-playback" data-playback-sesi aria-label="Pemutar ulang rute GPS">
+        <div class="sesi-playback-baris">
+          <button type="button" class="sesi-playback-btn" data-playback-toggle aria-pressed="false">
+            ▶ Putar
+          </button>
+          <input
+            type="range"
+            class="sesi-playback-slider"
+            data-playback-slider
+            min="0"
+            max="{{ jejak.titik_waktu|length|add:'-1' }}"
+            step="1"
+            value="0"
+            aria-label="Geser waktu pemutaran jejak GPS"
+          >
+          <button type="button" class="sesi-playback-speed" data-playback-speed title="Ubah kecepatan putar">
+            1×
+          </button>
+        </div>
+        <div class="sesi-playback-info">
+          <strong data-playback-waktu>Pukul {{ jejak.titik_waktu.0.2 }} WITA</strong>
+          <span data-playback-kecepatan>{{ jejak.titik_waktu.0.3 }} km/j · Titik 1/{{ jejak.titik_waktu|length }}</span>
+        </div>
+      </div>
+      {{ jejak.titik_waktu|json_script:"data-titik-waktu-sesi" }}
+    {% endif %}
     {{ jejak.segmen|json_script:"data-jejak-sesi" }}
   {% elif jejak.ada_titik %}
     <p class="sesi-detail-pesan">Kualitas titik GPS terlalu rendah untuk menampilkan jejak sesi ini.</p>
@@ -86,3 +113,17 @@
     <p class="sesi-detail-pesan">Belum ada ritase yang tercatat untuk sesi ini.</p>
   {% endif %}
 </section>
+
+{% if catatan_kendala %}
+<section class="sesi-detail-bagian" aria-labelledby="judul-kendala-sesi">
+  <h3 id="judul-kendala-sesi">Catatan status lapangan <small>WITA</small></h3>
+  <ul class="sesi-detail-kendala">
+    {% for item in catatan_kendala %}
+      <li>
+        <strong>{{ item.get_jenis_display }}</strong>
+        <time datetime="{{ item.waktu|date:'c' }}">{{ item.waktu|date:'j M, H:i' }}</time>
+      </li>
+    {% endfor %}
+  </ul>
+</section>
+{% endif %}

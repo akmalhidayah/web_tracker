@@ -19,13 +19,47 @@
         {% if ekspeditur %}<p class="report-operator">{{ ekspeditur.nama }}</p>{% endif %}
       </div>
     </div>
-    <div class="report-heading-meta">
-      <time datetime="{{ tanggal|date:'Y-m-d' }}">{{ tanggal|date:'j F Y' }} WITA</time>
+    <div class="report-heading-actions">
+      <div class="report-heading-meta">
+        <time datetime="{{ tanggal|date:'Y-m-d' }}">{{ tanggal|date:'j F Y' }} WITA</time>
+      </div>
+      <a class="button report-export-btn" href="{{ url_ekspor }}">
+        {% include 'monitoring/partials/ikon.html' with ikon='unduh' only %}
+        <span>Unduh Excel</span>
+      </a>
     </div>
   </header>
 {% endblock %}
 
 {% block konten %}
+  {% if analitik.jumlah_ritase %}
+    <section class="panel cycle-analytics" aria-labelledby="judul-cycle-time">
+      <div class="panel-heading cycle-analytics-head">
+        <div>
+          <h2 id="judul-cycle-time">Analitik Cycle Time &amp; Antrean</h2>
+          <p class="cycle-analytics-sub">Rata-rata dari <strong>{{ analitik.jumlah_ritase }} ritase</strong> selesai pada tanggal ini{% if analitik.titik_antrean %} · Durasi area terlama: <strong>{{ analitik.titik_antrean }}</strong>{% endif %}</p>
+        </div>
+      </div>
+      <dl class="cycle-cards">
+        <div class="cycle-card">
+          <dt>Rata-rata Muat <small>Crusher</small></dt>
+          <dd>{{ analitik.label_muat }}</dd>
+        </div>
+        <div class="cycle-card">
+          <dt>Waktu Hauling <small>Bermuatan</small></dt>
+          <dd>{{ analitik.label_jalan }}</dd>
+        </div>
+        <div class="cycle-card">
+          <dt>Rata-rata Bongkar <small>Dermaga</small></dt>
+          <dd>{{ analitik.label_bongkar }}</dd>
+        </div>
+        <div class="cycle-card cycle-card-highlight">
+          <dt>Total Siklus <small>Muat → Bongkar</small></dt>
+          <dd>{{ analitik.label_siklus }}</dd>
+        </div>
+      </dl>
+    </section>
+  {% endif %}
   <section class="panel report-summary fleet-reports" aria-labelledby="judul-daftar-sesi">
     <div class="panel-heading">
       <h2 id="judul-daftar-sesi">Sesi kerja selesai</h2>

@@ -82,6 +82,10 @@ def ambil_pemberitahuan(pengguna, batas=15, sekarang=None):
             jenis__in=(
                 KejadianPerangkat.Jenis.LOKASI_PALSU,
                 KejadianPerangkat.Jenis.OPSI_PENGEMBANG,
+                KejadianPerangkat.Jenis.KENDALA_BAN_MESIN,
+                KejadianPerangkat.Jenis.KENDALA_ANTREAN,
+                KejadianPerangkat.Jenis.KENDALA_JALAN,
+                KejadianPerangkat.Jenis.ISTIRAHAT,
             ),
         )
         .select_related("sesi__truk", "sesi__pengemudi", "sesi__ekspeditur")
@@ -98,22 +102,52 @@ def ambil_pemberitahuan(pengguna, batas=15, sekarang=None):
             if sesi.selesai is None
             else reverse("monitoring:laporan_armada")
         )
+        prefix_id = "kendala"
+        jenis_notif = "pengingat"
         if kej.jenis == KejadianPerangkat.Jenis.LOKASI_PALSU:
+            prefix_id = "keamanan"
             judul = f"Lokasi palsu terdeteksi · {sesi.truk.nomor}"
             pesan = (
                 f"{sesi.pengemudi.nama} ({sesi.ekspeditur.nama_singkat}) "
                 "terdeteksi memakai Fake GPS · sesi dihentikan paksa."
             )
-        else:
+        elif kej.jenis == KejadianPerangkat.Jenis.OPSI_PENGEMBANG:
+            prefix_id = "keamanan"
             judul = f"Opsi pengembang aktif · {sesi.truk.nomor}"
             pesan = (
                 f"HP {sesi.pengemudi.nama} ({sesi.ekspeditur.nama_singkat}) "
                 "mengaktifkan Opsi Pengembang · sesi dihentikan paksa."
             )
+        elif kej.jenis == KejadianPerangkat.Jenis.KENDALA_BAN_MESIN:
+            judul = f"Kendala ban/mesin · {sesi.truk.nomor}"
+            pesan = (
+                f"{sesi.pengemudi.nama} ({sesi.ekspeditur.nama_singkat}) "
+                "melaporkan kendala ban atau mesin di lapangan."
+            )
+        elif kej.jenis == KejadianPerangkat.Jenis.KENDALA_JALAN:
+            judul = f"Hambatan jalur/cuaca · {sesi.truk.nomor}"
+            pesan = (
+                f"{sesi.pengemudi.nama} ({sesi.ekspeditur.nama_singkat}) "
+                "melaporkan hambatan jalur atau cuaca."
+            )
+        elif kej.jenis == KejadianPerangkat.Jenis.KENDALA_ANTREAN:
+            jenis_notif = "laporan"
+            judul = f"Antrean padat · {sesi.truk.nomor}"
+            pesan = (
+                f"{sesi.pengemudi.nama} ({sesi.ekspeditur.nama_singkat}) "
+                "melaporkan antrean muat/bongkar padat."
+            )
+        else:
+            jenis_notif = "laporan"
+            judul = f"Sopir istirahat · {sesi.truk.nomor}"
+            pesan = (
+                f"{sesi.pengemudi.nama} ({sesi.ekspeditur.nama_singkat}) "
+                "melaporkan berhenti istirahat sejenak."
+            )
         item_gabungan.append(
             {
-                "id": f"keamanan:{kej.pk}",
-                "jenis": "pengingat",
+                "id": f"{prefix_id}:{kej.pk}",
+                "jenis": jenis_notif,
                 "judul": judul,
                 "pesan": pesan,
                 "waktu": _format_waktu(waktu_lokal, hari_ini),

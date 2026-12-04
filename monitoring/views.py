@@ -22,6 +22,12 @@ from .akun_sopir import simpan_akun_dan_penugasan_sopir
 from .google_auth import google_web_tersedia
 
 from .forms import BuatLaporanForm, PengemudiVendorForm, ProfilForm, TrukVendorForm
+from .ekspor_excel import (
+    JENIS_KENDALA_LAPANGAN,
+    analitik_cycle_time,
+    bangun_berkas_xlsx,
+    respons_unduh_excel,
+)
 from .grafik_laporan import grafik_armada
 from .models import Ekspeditur, LaporanHarianEkspeditur, PenugasanTruk, Pengemudi, SesiShift, Truk
 from .pemberitahuan import ambil_pemberitahuan
@@ -340,6 +346,12 @@ def laporan_armada(request):
 
     kode_ekspeditur = ekspeditur.kode if ekspeditur is not None else filter_ekspeditur or None
     sesi_nyata = sesi_shift_harian(tanggal, kode_ekspeditur, cari, nama_ekspeditur)
+    analitik = analitik_cycle_time(tanggal, kode_ekspeditur, cari)
+    query_ekspor = {"tanggal": tanggal.isoformat()}
+    if ekspeditur is None and filter_ekspeditur:
+        query_ekspor["ekspeditur"] = filter_ekspeditur
+    if cari:
+        query_ekspor["q"] = cari
     return render(
         request,
         "monitoring/laporan_armada.html",
@@ -352,8 +364,312 @@ def laporan_armada(request):
             "tab_ekspeditur": tab_ekspeditur,
             "filter_ekspeditur": filter_ekspeditur,
             "sesi": sesi_nyata,
+            "analitik": analitik,
+            "url_ekspor": reverse("monitoring:ekspor_laporan_armada", query=query_ekspor),
         },
     )
+
+
+@never_cache
+@login_required
+@require_http_methods(["GET", "HEAD"])
+def ekspor_laporan(request):
+    ekspeditur = _cakupan_dashboard(request.user)
+    riwayat = riwayat_armada(request.GET.get("tanggal", ""), ekspeditur)
+    dipilih = riwayat["dipilih"]
+    baris = ringkasan_grafik_laporan(riwayat, ekspeditur)
+    kode_ekspeditur = ekspeditur.kode if ekspeditur is not None else None
+    analitik = analitik_cycle_time(dipilih, kode_ekspeditur)
+
+    cakupan_label = ekspeditur.nama if ekspeditur is not None else "Seluruh Ekspeditur"
+    subjudul = f"Tanggal {dipilih.strftime('%d/%m/%Y')} WITA · {cakupan_label}"
+
+    baris_sheet1 = []
+    tersimpan_per_kode = riwayat["tersimpan_per_kode"]
+    rekap_per_kode = riwayat["rekap_sistem"]["per_kode"]
+    katalog = (
+        [(ekspeditur.kode, ekspeditur.nama)]
+        if ekspeditur is not None
+        else [(v.kode, v.nama) for v in Ekspeditur.objects.filter(aktif=True).order_by("nama")]
+    )
+    for kode, nama in katalog:
+        lap = tersimpan_per_kode.get(kode)
+        sis = rekap_per_kode.get(kode, {})
+        rit_gps = sis.get("ritase", 0)
+        if lap is not None:
+            ready = lap.ready
+            operasi = lap.operasi
+            target_op = lap.target_operasi
+            util = round(operasi * 100 / ready, 1) if ready else 0.0
+            rit_man = lap.ritase
+            target_rit = lap.target_ritase
+            selisih = rit_man - rit_gps
+            vol = lap.volume
+            target_vol = lap.target_volume
+            rata = round(rit_man / operasi, 1) if operasi else 0.0
+            status_lap = "Sudah lapor"
+        else:
+            ready = sis.get("armada_aktif", 0)
+            operasi = target_op = rit_man = target_rit = vol = target_vol = 0
+            util = rata = 0.0
+            selisih = -rit_gps
+            status_lap = "Belum lapor"
+        baris_sheet1.append(
+            [
+                nama,
+                status_lap,
+                ready,
+                operasi,
+                target_op,
+                util,
+                rit_man,
+                target_rit,
+                rit_gps,
+                selisih,
+                vol,
+                target_vol,
+                rata,
+            ]
+        )
+
+    tot_ready = sum(r[2] for r in baris_sheet1)
+    tot_op = sum(r[3] for r in baris_sheet1)
+    tot_top = sum(r[4] for r in baris_sheet1)
+    tot_util = round(tot_op * 100 / tot_ready, 1) if tot_ready else 0.0
+    tot_rman = sum(r[6] for r in baris_sheet1)
+    tot_trit = sum(r[7] for r in baris_sheet1)
+    tot_rgps = sum(r[8] for r in baris_sheet1)
+    tot_sel = tot_rman - tot_rgps
+    tot_vol = sum(r[10] for r in baris_sheet1)
+    tot_tvol = sum(r[11] for r in baris_sheet1)
+    tot_rata = round(tot_rman / tot_op, 1) if tot_op else 0.0
+    total_sheet1 = (
+        ["Total Keseluruhan", "", tot_ready, tot_op, tot_top, tot_util, tot_rman, tot_trit, tot_rgps, tot_sel, tot_vol, tot_tvol, tot_rata]
+        if len(baris_sheet1) > 1
+        else None
+    )
+
+    baris_cycle = [
+        [
+            g["nama"],
+            g["jumlah"],
+            g["rata_muat"],
+            g["rata_jalan"],
+            g["rata_bongkar"],
+            g["rata_siklus"],
+        ]
+        for g in analitik["rekap_vendor"]
+    ]
+    total_cycle = (
+        [
+            "Rata-Rata Armada",
+            analitik["jumlah_ritase"],
+            analitik["rata_muat_mnt"] or 0.0,
+            analitik["rata_jalan_mnt"] or 0.0,
+            analitik["rata_bongkar_mnt"] or 0.0,
+            analitik["rata_siklus_mnt"] or 0.0,
+        ]
+        if analitik["jumlah_ritase"] > 0
+        else None
+    )
+
+    isi = bangun_berkas_xlsx(
+        [
+            {
+                "nama": "Rekap Harian",
+                "judul": "Laporan Produksi & Realisasi Harian Armada Clinker — PT Semen Tonasa",
+                "subjudul": subjudul,
+                "header": [
+                    "Ekspeditur",
+                    "Status Laporan",
+                    "Ready (unit)",
+                    "Operasi (unit)",
+                    "Target Operasi",
+                    "Utilisasi (%)",
+                    "Ritase Vendor (ret)",
+                    "Target Ritase",
+                    "Ritase GPS Sistem",
+                    "Selisih Ritase",
+                    "Volume (ton)",
+                    "Target Volume (ton)",
+                    "Rata-rata (ret/unit)",
+                ],
+                "baris": baris_sheet1,
+                "total": total_sheet1,
+            },
+            {
+                "nama": "Cycle Time",
+                "judul": "Analitik Durasi Siklus Angkut (Cycle Time) — PT Semen Tonasa",
+                "subjudul": subjudul,
+                "header": [
+                    "Ekspeditur",
+                    "Ritase Sah (ret)",
+                    "Rata-rata Muat (mnt)",
+                    "Rata-rata Hauling (mnt)",
+                    "Rata-rata Bongkar (mnt)",
+                    "Total Siklus (mnt)",
+                ],
+                "baris": baris_cycle,
+                "total": total_cycle,
+            },
+        ]
+    )
+    slug_vendor = ekspeditur.kode if ekspeditur is not None else "semua"
+    return respons_unduh_excel(isi, f"Laporan-Harian-Tonasa-{slug_vendor}-{dipilih.isoformat()}.xlsx")
+
+
+@never_cache
+@login_required
+@require_http_methods(["GET", "HEAD"])
+def ekspor_laporan_armada(request):
+    ekspeditur = _cakupan_dashboard(request.user)
+    hari_ini = timezone.localdate()
+    tanggal = tanggal_laporan(request.GET.get("tanggal", ""), hari_ini)
+    cari = request.GET.get("q", "").strip()[:120]
+
+    nama_ekspeditur = {}
+    filter_ekspeditur = ""
+    if ekspeditur is None:
+        nama_ekspeditur = dict(
+            Ekspeditur.objects.filter(aktif=True).values_list("kode", "nama_singkat")
+        )
+        kode_diminta = request.GET.get("ekspeditur", "")
+        if kode_diminta in nama_ekspeditur:
+            filter_ekspeditur = kode_diminta
+
+    kode_ekspeditur = ekspeditur.kode if ekspeditur is not None else filter_ekspeditur or None
+    daftar_sesi = sesi_shift_harian(tanggal, kode_ekspeditur, cari, nama_ekspeditur)
+    analitik = analitik_cycle_time(tanggal, kode_ekspeditur, cari)
+
+    cakupan_label = (
+        ekspeditur.nama
+        if ekspeditur is not None
+        else (nama_ekspeditur.get(filter_ekspeditur) or "Seluruh Ekspeditur")
+    )
+    subjudul = f"Tanggal Mulai {tanggal.strftime('%d/%m/%Y')} WITA · {cakupan_label}"
+    if cari:
+        subjudul += f" · Pencarian: {cari}"
+
+    baris_sesi = [
+        [
+            s["kode"],
+            s["nomor"],
+            s["pengemudi"],
+            ekspeditur.nama_singkat if ekspeditur is not None else s.get("ekspeditur", ""),
+            s["mulai"].strftime("%d/%m/%Y %H:%M"),
+            s["selesai"].strftime("%d/%m/%Y %H:%M"),
+            s["durasi"],
+            s["ritase"],
+            s["estimasi_muatan"],
+            "Perlu dicek" if s.get("perlu_dicek") else "Normal",
+        ]
+        for s in daftar_sesi
+    ]
+    total_sesi = (
+        [
+            "Total",
+            f"{len(baris_sesi)} sesi",
+            "",
+            "",
+            "",
+            "",
+            "",
+            sum(s["ritase"] for s in daftar_sesi),
+            sum(s["estimasi_muatan"] for s in daftar_sesi),
+            "",
+        ]
+        if baris_sesi
+        else None
+    )
+
+    baris_ritase = [
+        [
+            r["nomor"],
+            r["pengemudi"],
+            r["ekspeditur"],
+            r["urutan"],
+            r["masuk_muat"].strftime("%H:%M:%S"),
+            r["keluar_muat"].strftime("%H:%M:%S"),
+            r["muat_mnt"],
+            r["masuk_bongkar"].strftime("%H:%M:%S"),
+            r["keluar_bongkar"].strftime("%H:%M:%S"),
+            r["jalan_mnt"],
+            r["bongkar_mnt"],
+            r["siklus_mnt"],
+            r["ton"],
+            "Perlu dicek" if r["perlu_dicek"] else "Lengkap",
+        ]
+        for r in analitik["rincian"]
+    ]
+    total_ritase = (
+        [
+            "Rata-Rata / Total",
+            "",
+            "",
+            analitik["jumlah_ritase"],
+            "",
+            "",
+            analitik["rata_muat_mnt"] or 0.0,
+            "",
+            "",
+            analitik["rata_jalan_mnt"] or 0.0,
+            analitik["rata_bongkar_mnt"] or 0.0,
+            analitik["rata_siklus_mnt"] or 0.0,
+            round(sum(r["ton"] for r in analitik["rincian"]), 1),
+            "",
+        ]
+        if baris_ritase
+        else None
+    )
+
+    isi = bangun_berkas_xlsx(
+        [
+            {
+                "nama": "Sesi Armada",
+                "judul": "Laporan Sesi Shift Armada Clinker — PT Semen Tonasa",
+                "subjudul": subjudul,
+                "header": [
+                    "Kode Sesi",
+                    "Nomor Lambung",
+                    "Pengemudi",
+                    "Ekspeditur",
+                    "Mulai (WITA)",
+                    "Selesai (WITA)",
+                    "Durasi",
+                    "Ritase (ret)",
+                    "Estimasi Muatan (ton)",
+                    "Status Audit",
+                ],
+                "baris": baris_sesi,
+                "total": total_sesi,
+            },
+            {
+                "nama": "Rincian Ritase & Cycle Time",
+                "judul": "Rincian Ritase & Durasi Cycle Time Armada — PT Semen Tonasa",
+                "subjudul": subjudul,
+                "header": [
+                    "Nomor Lambung",
+                    "Pengemudi",
+                    "Ekspeditur",
+                    "Ritase Ke-",
+                    "Masuk Muat (WITA)",
+                    "Keluar Muat (WITA)",
+                    "Durasi Muat (mnt)",
+                    "Masuk Bongkar (WITA)",
+                    "Keluar Bongkar (WITA)",
+                    "Waktu Hauling (mnt)",
+                    "Durasi Bongkar (mnt)",
+                    "Total Siklus (mnt)",
+                    "Muatan (ton)",
+                    "Kualitas Data",
+                ],
+                "baris": baris_ritase,
+                "total": total_ritase,
+            },
+        ]
+    )
+    slug = ekspeditur.kode if ekspeditur is not None else (filter_ekspeditur or "semua")
+    return respons_unduh_excel(isi, f"Laporan-Armada-Tonasa-{slug}-{tanggal.isoformat()}.xlsx")
 
 
 @never_cache
@@ -369,6 +685,9 @@ def detail_sesi_armada(request, kode):
     sesi = get_object_or_404(sesi_query, kode=kode)
     jejak = jejak_gps_sesi(sesi)
     jenis_kejadian = set(sesi.kejadian.values_list("jenis", flat=True))
+    catatan_kendala = list(
+        sesi.kejadian.filter(jenis__in=JENIS_KENDALA_LAPANGAN).order_by("waktu", "pk")
+    )
     return render(
         request,
         "monitoring/partials/detail_sesi_armada.html",
@@ -377,6 +696,7 @@ def detail_sesi_armada(request, kode):
             "ringkasan": ringkasan_sesi_shift(sesi),
             "jejak": jejak,
             "ritase": sesi.daftar_ritase.all(),
+            "catatan_kendala": catatan_kendala,
             "ada_lokasi_palsu": "mock_location" in jenis_kejadian,
             "ada_opsi_pengembang": "dev_options_on" in jenis_kejadian,
         },

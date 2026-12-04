@@ -72,10 +72,15 @@ function formatRentangSesi(mulaiIso, selesaiIso, hariIni) {
 }
 
 function prioritasUrutArmada(unit) {
+  if (unit.kendala) return -1;
   if (unit.status === "terlambat") return 0;
   if (unit.sesiAktif) return 1;
   if (unit.status === "selesai") return 2;
   return 3;
+}
+
+function kendalaBersifatInfo(kode) {
+  return kode === "issue_queue" || kode === "driver_rest";
 }
 
 function gayaEkspeditur(ekspeditur) {
@@ -509,10 +514,11 @@ function PetaArmada({ data, ekspeditur, truk, terpilih, pilihTruk }) {
             hadapKiri: nyata && typeof unit.arah === "number" ? unit.arah > 180 : false,
           };
       const jamAudit = sedangDiaudit ? formatWaktuRingkas(unit.selesaiSesi || unit.terakhir, hariIni) : null;
+      const labelKendala = unit.kendala?.label;
       const judul = sedangDiaudit
         ? `Titik akhir sesi · ${unit.nomor}${unit.pengemudi ? ` · ${unit.pengemudi}` : ""}${jamAudit ? ` (${jamAudit})` : ""}`
-        : `${unit.nomor} · ${vendor.singkat}${unit.pengemudi ? ` · ${unit.pengemudi}` : ""} · ${STATUS[unit.status]}`;
-      const kelasDasar = `truck-pin tone-${unit.status}${sedangDiaudit ? " pin-audit-selesai" : ""}${hadapKiri ? " pin-arah-balik" : ""}`;
+        : `${unit.nomor} · ${vendor.singkat}${unit.pengemudi ? ` · ${unit.pengemudi}` : ""} · ${STATUS[unit.status]}${labelKendala ? ` · ⚠ ${labelKendala}` : ""}`;
+      const kelasDasar = `truck-pin tone-${unit.status}${sedangDiaudit ? " pin-audit-selesai" : ""}${hadapKiri ? " pin-arah-balik" : ""}${labelKendala ? " pin-kendala" : ""}`;
       const ada = marker.current.get(unit.nomor);
 
       if (!ada) {
@@ -722,6 +728,17 @@ function DetailTruk({ unit, ekspeditur, hariIni, tutup }) {
         </button>
       </div>
       <p className={`status-pill tone-${unit.status}`}><span className="status-dot" />{STATUS[unit.status]}</p>
+      {unit.kendala && (
+        <div className={`detail-issue-alert${kendalaBersifatInfo(unit.kendala.kode) ? " is-info" : ""}`} role="status">
+          <TriangleAlert size={15} aria-hidden="true" />
+          <div>
+            <strong>{unit.kendala.label}</strong>
+            {unit.kendala.waktu && (
+              <small>Dilaporkan sopir · {formatWaktuRingkas(unit.kendala.waktu, hariIni) ?? ""}</small>
+            )}
+          </div>
+        </div>
+      )}
       <dl className="truck-facts">
         {unit.pengemudi && (
           <div>
@@ -822,6 +839,12 @@ function DaftarArmada({ ekspeditur, truk, terpilih, pilihTruk, filter, ubahFilte
                     <small className="vendor-name">
                       {ekspeditur[unit.ekspeditur].singkat}{unit.pengemudi ? ` · ${unit.pengemudi}` : ""}
                     </small>
+                    {unit.kendala && (
+                      <span className={`truck-issue-badge${kendalaBersifatInfo(unit.kendala.kode) ? " is-info" : ""}`}>
+                        <TriangleAlert size={11} aria-hidden="true" />
+                        {unit.kendala.label}
+                      </span>
+                    )}
                   </span>
                   <span className="truck-state">
                     <span className={`status-text tone-${unit.status}`}>{STATUS[unit.status]}</span>

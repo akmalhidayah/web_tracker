@@ -9,6 +9,7 @@ from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import Q
 from django.db.models.functions import Greatest
 from django.http import HttpResponse
+from django.urls import reverse
 from django.utils import timezone
 from django.utils.cache import add_never_cache_headers, patch_vary_headers
 from rest_framework import serializers
@@ -34,6 +35,7 @@ from .akun_sopir import (
 from .foto_profil import BATAS_FOTO_PROFIL, PESAN_FOTO_PROFIL, normalisasi_foto_profil
 from .google_auth import GoogleTidakTersedia, IdentitasGoogleTidakValid, verifikasi_identitas_google
 from .models import AkunSopir, KejadianPerangkat, Pengemudi, SesiLoginSopir, SesiShift
+from .views_google import info_apk_sopir
 from .telemetri import (
     konfigurasi_telemetri,
     mulai_shift_sopir,
@@ -325,6 +327,29 @@ class KonfigurasiGoogleSopir(ApiSopir):
 
     def get(self, request):
         return Response({"client_id": settings.GOOGLE_CLIENT_ID or None})
+
+
+class InfoVersiAplikasiSopir(ApiSopir):
+    authentication_classes = ()
+    permission_classes = ()
+    throttle_classes = (BatasLoginSopir,)
+
+    def get(self, request):
+        info = info_apk_sopir()
+        url_unduh = (
+            request.build_absolute_uri(reverse("monitoring:unduh_apk"))
+            if info["apk_tersedia"]
+            else None
+        )
+        return Response(
+            {
+                "tersedia": info["apk_tersedia"],
+                "versi": info["apk_versi"],
+                "build": info["apk_build"],
+                "ukuran": info["apk_ukuran"],
+                "url_unduh": url_unduh,
+            }
+        )
 
 
 class MasukGoogleSopir(ApiGoogleSopir):

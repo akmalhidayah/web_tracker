@@ -12,6 +12,7 @@ from django.utils.timezone import localtime
 
 from .akun_sopir import VERSI_PERSETUJUAN_SOPIR, truk_untuk_sopir
 from .data_contoh import AREA, CABANG_RUTE, EKSPEDITUR, RUTE
+from .ekspor_excel import JENIS_KENDALA_LAPANGAN
 from .foto_profil import url_foto_pengemudi
 from .models import (
     AreaOperasi,
@@ -672,11 +673,12 @@ def simpan_paket_telemetri(
 
         ada_gangguan_perangkat = False
         if kejadian:
+            sekarang_kejadian = timezone.now()
             KejadianPerangkat.objects.bulk_create(
                 [
                     KejadianPerangkat(
                         sesi=sesi,
-                        waktu=item["t"],
+                        waktu=min(item["t"], sekarang_kejadian),
                         jenis=item["type"],
                     )
                     for item in kejadian
@@ -699,6 +701,8 @@ def simpan_paket_telemetri(
             if ada_gangguan_perangkat and not sesi.perlu_dicek:
                 sesi.perlu_dicek = True
                 sesi.save(update_fields=["perlu_dicek"])
+            if kejadian and not sesi.simulasi:
+                transaction.on_commit(siarkan_perubahan_armada)
             return (
                 {
                     "session_id": sesi.kode,
@@ -836,15 +840,25 @@ def sidik_jari_monitoring_armada(ekspeditur=None):
     tutup_sesi_kedaluwarsa()
     status_qs = StatusTerakhirTruk.objects.all()
     shift_qs = SesiShift.objects.filter(simulasi=False)
+    kejadian_qs = KejadianPerangkat.objects.filter(
+        sesi__simulasi=False,
+        sesi__selesai__isnull=True,
+        jenis__in=JENIS_KENDALA_LAPANGAN,
+    )
     if ekspeditur is not None:
         status_qs = status_qs.filter(truk__ekspeditur=ekspeditur)
         shift_qs = shift_qs.filter(ekspeditur=ekspeditur)
+        kejadian_qs = kejadian_qs.filter(sesi__ekspeditur=ekspeditur)
     terbaru = status_qs.aggregate(maks=Max("waktu_terima"))["maks"]
     selesai_terbaru = shift_qs.aggregate(maks=Max("selesai"))["maks"]
+    kejadian_terbaru = kejadian_qs.aggregate(maks=Max("dibuat_pada"))["maks"]
     aktif_jml = shift_qs.filter(selesai__isnull=True).count()
     ts_terima = int(terbaru.timestamp() * 1_000_000) if terbaru is not None else 0
     ts_selesai = int(selesai_terbaru.timestamp() * 1_000_000) if selesai_terbaru is not None else 0
-    return (ts_terima, ts_selesai, aktif_jml)
+    ts_kejadian = (
+        int(kejadian_terbaru.timestamp() * 1_000_000) if kejadian_terbaru is not None else 0
+    )
+    return (ts_terima, ts_selesai, aktif_jml, ts_kejadian)
 
 
 def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
@@ -872,6 +886,23 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
             truk_id__in=[u.pk for u in daftar_unit],
         ).select_related("pengemudi")
     }
+    kendala_aktif_per_sesi = {}
+    if sesi_aktif_per_truk:
+        id_sesi_aktif = [sesi.pk for sesi in sesi_aktif_per_truk.values()]
+        sudah_tercatat = set()
+        for kej in KejadianPerangkat.objects.filter(
+            sesi_id__in=id_sesi_aktif,
+            jenis__in=JENIS_KENDALA_LAPANGAN,
+        ).order_by("-waktu", "-pk"):
+            if kej.sesi_id in sudah_tercatat:
+                continue
+            sudah_tercatat.add(kej.sesi_id)
+            if kej.jenis != KejadianPerangkat.Jenis.KENDALA_SELESAI:
+                kendala_aktif_per_sesi[kej.sesi_id] = {
+                    "kode": kej.jenis,
+                    "label": kej.get_jenis_display(),
+                    "waktu": localtime(kej.waktu).isoformat(),
+                }
 
     daftar_area = None
     if sertakan_geometri:
@@ -938,6 +969,9 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
             else None
         )
 
+        kendala_unit = (
+            kendala_aktif_per_sesi.get(sesi_aktif.pk) if sedang_aktif else None
+        )
         if not punya_posisi:
             item_truk = {
                 "nomor": unit.nomor,
@@ -949,6 +983,7 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
                 "mulaiSesi": mulai_iso,
                 "selesaiSesi": selesai_iso,
                 "ritase": sesi_acuan.ritase if sesi_acuan is not None else None,
+                "kendala": kendala_unit,
                 "nyata": True,
             }
         else:
@@ -966,6 +1001,7 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
                 "sesiAktif": sedang_aktif,
                 "mulaiSesi": mulai_iso,
                 "selesaiSesi": selesai_iso,
+                "kendala": kendala_unit,
                 "nyata": True,
             }
         daftar_truk.append(item_truk)
@@ -1010,15 +1046,20 @@ def ringkasan_sesi_shift(sesi):
         "durasi": f"{jam} j {menit:02d} m",
         "ritase": sesi.ritase,
         "estimasi_muatan": round(sesi.ritase * kapasitas),
+        "perlu_dicek": bool(sesi.perlu_dicek),
     }
 
 
 def jejak_gps_sesi(sesi):
     segmen = []
+    titik_mentah = []
     waktu_sebelumnya = None
     ada_titik = False
-    titik = sesi.titik_gps.values_list("lat", "lon", "waktu_gps", "kualitas_buruk")
-    for lat, lon, waktu, kualitas_buruk in titik.iterator():
+    zona = timezone.get_current_timezone()
+    titik = sesi.titik_gps.values_list(
+        "lat", "lon", "waktu_gps", "kecepatan", "kualitas_buruk"
+    )
+    for lat, lon, waktu, kecepatan, kualitas_buruk in titik.iterator():
         ada_titik = True
         if kualitas_buruk:
             continue
@@ -1027,9 +1068,33 @@ def jejak_gps_sesi(sesi):
         ):
             segmen.append([])
         segmen[-1].append([lat, lon])
+        titik_mentah.append((lat, lon, waktu, kecepatan))
         waktu_sebelumnya = waktu
 
-    return {"segmen": segmen, "ada_titik": ada_titik, "jumlah_jeda": max(0, len(segmen) - 1)}
+    batas_playback = 600
+    jml_valid = len(titik_mentah)
+    if jml_valid <= batas_playback:
+        terpilih = titik_mentah
+    else:
+        langkah = (jml_valid - 1) / (batas_playback - 1)
+        terpilih = [titik_mentah[round(i * langkah)] for i in range(batas_playback)]
+
+    titik_waktu = [
+        [
+            round(lat, 6),
+            round(lon, 6),
+            localtime(waktu, zona).strftime("%H:%M:%S"),
+            round(max(0.0, float(kecepatan or 0.0)) * 3.6, 1),
+        ]
+        for lat, lon, waktu, kecepatan in terpilih
+    ]
+
+    return {
+        "segmen": segmen,
+        "titik_waktu": titik_waktu,
+        "ada_titik": ada_titik,
+        "jumlah_jeda": max(0, len(segmen) - 1),
+    }
 
 
 def sesi_shift_harian(tanggal, kode_ekspeditur=None, cari="", nama_ekspeditur=None):

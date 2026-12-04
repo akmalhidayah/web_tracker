@@ -11,9 +11,15 @@
         {% if ekspeditur %}<p class="report-operator">{{ ekspeditur.nama }}</p>{% endif %}
       </div>
     </div>
-    <p class="report-heading-meta">
-      Laporan harian · <time datetime="{{ riwayat.dipilih|date:'Y-m-d' }}">{{ riwayat.dipilih|date:'j F Y' }} WITA</time>
-    </p>
+    <div class="report-heading-actions">
+      <p class="report-heading-meta">
+        Laporan harian · <time datetime="{{ riwayat.dipilih|date:'Y-m-d' }}">{{ riwayat.dipilih|date:'j F Y' }} WITA</time>
+      </p>
+      <a class="button report-export-btn" href="{% url 'monitoring:ekspor_laporan' %}?tanggal={{ riwayat.dipilih|date:'Y-m-d' }}">
+        {% include 'monitoring/partials/ikon.html' with ikon='unduh' only %}
+        <span>Unduh Excel</span>
+      </a>
+    </div>
   </header>
 {% endblock %}
 

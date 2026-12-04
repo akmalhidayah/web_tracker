@@ -1,6 +1,9 @@
 from datetime import timedelta
+from io import BytesIO
 from unittest.mock import patch
 from uuid import uuid4
+import xml.etree.ElementTree as ET
+import zipfile
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -25,7 +28,7 @@ from .models import (
     TitikGps,
     Truk,
 )
-from .telemetri import pastikan_area_bawaan
+from .telemetri import jejak_gps_sesi, pastikan_area_bawaan, sidik_jari_monitoring_armada
 
 
 @override_settings(PASSWORD_HASHERS=["django.contrib.auth.hashers.MD5PasswordHasher"])
@@ -497,3 +500,236 @@ class TelemetriDanShiftTests(TestCase):
         tanggal_lokal = timezone.localtime(awal).date().isoformat()
         lap = self.client.get(reverse("monitoring:laporan_armada"), {"tanggal": tanggal_lokal})
         self.assertEqual(lap.context["sesi"], [])
+
+    def test_info_versi_aplikasi_sopir_dan_halaman_masuk(self):
+        respons = self.client.get(reverse("api_versi_aplikasi_sopir"))
+        self.assertEqual(respons.status_code, 200)
+        data = respons.json()
+        self.assertEqual(data["versi"], "1.0.5")
+        self.assertEqual(data["build"], 7)
+        if data["tersedia"]:
+            self.assertTrue(data["url_unduh"].endswith(reverse("monitoring:unduh_apk")))
+
+        masuk_html = self.client.get(reverse("monitoring:masuk"))
+        self.assertEqual(masuk_html.status_code, 200)
+        if data["tersedia"]:
+            self.assertContains(masuk_html, "Versi 1.0.5")
+
+    def test_lapor_kendala_tanpa_titik_gps_live_monitoring_notifikasi_dan_selesai(self):
+        token = self.masuk_sopir("081234567891")
+        awal = timezone.now().replace(microsecond=0) - timedelta(minutes=10)
+        kode_sesi = self.kirim(
+            "api_mulai_shift_sopir", token, truk_id=self.truk1.pk, mulai=awal.isoformat()
+        ).json()["session_id"]
+
+        sidik_awal = sidik_jari_monitoring_armada()
+
+        # Kirim kendala tanpa titik GPS, bahkan dengan jam HP maju 2 menit (harus di-clamp ke sekarang).
+        waktu_hp_maju = (timezone.now() + timedelta(minutes=2)).isoformat()
+        balasan = self.kirim(
+            "api_kirim_titik_sopir",
+            token,
+            session_id=kode_sesi,
+            points=[],
+            events=[{"t": waktu_hp_maju, "type": "issue_mechanical"}],
+        )
+        self.assertEqual(balasan.status_code, 200)
+
+        sidik_kendala = sidik_jari_monitoring_armada()
+        self.assertNotEqual(sidik_awal, sidik_kendala)
+
+        # Admin melihat kendala pada peta & lonceng notifikasi langsung tanpa tertunda jam HP maju.
+        self.client.force_login(self.admin)
+        armada_admin = self.client.get(reverse("monitoring:monitoring_armada")).json()
+        dt31 = next(u for u in armada_admin["truk"] if u["nomor"] == "DT-31")
+        self.assertEqual(dt31["kendala"]["kode"], "issue_mechanical")
+        self.assertEqual(dt31["kendala"]["label"], "Kendala ban / mesin")
+
+        notif_admin = self.client.get(reverse("monitoring:pemberitahuan")).json()["item"]
+        self.assertTrue(any(item["judul"] == "Kendala ban/mesin · DT-31" for item in notif_admin))
+
+        # Vendor pemilik melihatnya, sedangkan Vendor 2 terisolasi penuh.
+        self.client.force_login(self.akun_vendor1)
+        notif_v1 = self.client.get(reverse("monitoring:pemberitahuan")).json()["item"]
+        self.assertTrue(any(item["judul"] == "Kendala ban/mesin · DT-31" for item in notif_v1))
+
+        self.client.force_login(self.akun_vendor2)
+        notif_v2 = self.client.get(reverse("monitoring:pemberitahuan")).json()["item"]
+        self.assertFalse(any("DT-31" in item["judul"] for item in notif_v2))
+
+        # Sopir menekan "Kendala selesai · lanjut jalan" -> lencana kendala langsung hilang di peta.
+        balasan_selesai = self.kirim(
+            "api_kirim_titik_sopir",
+            token,
+            session_id=kode_sesi,
+            points=[],
+            events=[{"t": timezone.now().isoformat(), "type": "issue_resolved"}],
+        )
+        self.assertEqual(balasan_selesai.status_code, 200)
+        self.client.force_login(self.admin)
+        armada_normal = self.client.get(reverse("monitoring:monitoring_armada")).json()
+        dt31_normal = next(u for u in armada_normal["truk"] if u["nomor"] == "DT-31")
+        self.assertIsNone(dt31_normal["kendala"])
+
+    def test_ekspor_excel_proteksi_formula_injection_isolasi_vendor_dan_cycle_time(self):
+        mulai = timezone.now().replace(microsecond=0) - timedelta(hours=2)
+        sopir_injeksi = Pengemudi.objects.create(
+            nama="=CMD|' /C calc'!A0", ekspeditur=self.vendor1
+        )
+        sopir_vendor2 = Pengemudi.objects.create(
+            nama="Budi Vendor Rahasia", ekspeditur=self.vendor2
+        )
+        sesi1 = SesiShift.objects.create(
+            kode="shf_xlsx_1",
+            pengemudi=sopir_injeksi,
+            truk=self.truk1,
+            ekspeditur=self.vendor1,
+            instalasi=uuid4(),
+            mulai=mulai,
+            selesai=mulai + timedelta(minutes=90),
+            cara_selesai=SesiShift.CaraSelesai.MANUAL,
+            ritase=1,
+            perlu_dicek=True,
+        )
+        RitasePerjalanan.objects.create(
+            sesi=sesi1,
+            truk=self.truk1,
+            urutan=1,
+            masuk_muat=mulai + timedelta(minutes=5),
+            keluar_muat=mulai + timedelta(minutes=20),
+            masuk_bongkar=mulai + timedelta(minutes=50),
+            keluar_bongkar=mulai + timedelta(minutes=62),
+            ton_estimasi=30,
+            data_tidak_lengkap=False,
+        )
+        sesi2 = SesiShift.objects.create(
+            kode="shf_xlsx_2",
+            pengemudi=sopir_vendor2,
+            truk=self.truk_lain,
+            ekspeditur=self.vendor2,
+            instalasi=uuid4(),
+            mulai=mulai,
+            selesai=mulai + timedelta(minutes=80),
+            cara_selesai=SesiShift.CaraSelesai.MANUAL,
+            ritase=1,
+        )
+        RitasePerjalanan.objects.create(
+            sesi=sesi2,
+            truk=self.truk_lain,
+            urutan=1,
+            masuk_muat=mulai + timedelta(minutes=10),
+            keluar_muat=mulai + timedelta(minutes=22),
+            masuk_bongkar=mulai + timedelta(minutes=52),
+            keluar_bongkar=mulai + timedelta(minutes=64),
+            ton_estimasi=30,
+        )
+
+        tanggal_str = timezone.localtime(mulai).date().isoformat()
+        self.client.force_login(self.admin)
+
+        # 1. Halaman Laporan Armada memuat kartu Analitik Cycle Time & Antrean + tautan Unduh Excel.
+        hal_armada = self.client.get(reverse("monitoring:laporan_armada"), {"tanggal": tanggal_str})
+        self.assertContains(hal_armada, "Analitik Cycle Time &amp; Antrean")
+        self.assertContains(hal_armada, "Unduh Excel")
+        self.assertEqual(hal_armada.context["analitik"]["jumlah_ritase"], 2)
+
+        # 2. Berkas Excel Laporan Armada & Lihat Laporan valid secara ZIP + XML ECMA-376 & kebal Formula Injection.
+        unduh_armada = self.client.get(
+            reverse("monitoring:ekspor_laporan_armada"), {"tanggal": tanggal_str}
+        )
+        self.assertEqual(unduh_armada.status_code, 200)
+        self.assertEqual(
+            unduh_armada["Content-Type"],
+            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        with zipfile.ZipFile(BytesIO(unduh_armada.content)) as arsip:
+            sheet1_xml = arsip.read("xl/worksheets/sheet1.xml").decode("utf-8")
+            sheet2_xml = arsip.read("xl/worksheets/sheet2.xml").decode("utf-8")
+            ET.fromstring(sheet1_xml)
+            ET.fromstring(sheet2_xml)
+            ET.fromstring(arsip.read("xl/styles.xml"))
+            # Pastikan karakter '=' diawali tanda kutip tunggal agar tidak dieksekusi Excel.
+            self.assertIn("'=CMD|' /C calc'!A0", sheet1_xml)
+            self.assertIn("Perlu dicek", sheet1_xml)
+            self.assertIn("Budi Vendor Rahasia", sheet1_xml)
+
+        unduh_harian = self.client.get(
+            reverse("monitoring:ekspor_laporan"), {"tanggal": tanggal_str}
+        )
+        self.assertEqual(unduh_harian.status_code, 200)
+        with zipfile.ZipFile(BytesIO(unduh_harian.content)) as arsip_harian:
+            ET.fromstring(arsip_harian.read("xl/worksheets/sheet1.xml"))
+            ET.fromstring(arsip_harian.read("xl/worksheets/sheet2.xml"))
+
+        # 3. Isolasi ketat Vendor: Vendor 1 tidak boleh mengekspor data Vendor 2 meski memanipulasi query ?ekspeditur=.
+        self.client.force_login(self.akun_vendor1)
+        unduh_v1 = self.client.get(
+            reverse("monitoring:ekspor_laporan_armada"),
+            {"tanggal": tanggal_str, "ekspeditur": self.vendor2.kode},
+        )
+        with zipfile.ZipFile(BytesIO(unduh_v1.content)) as arsip_v1:
+            isi_s1 = arsip_v1.read("xl/worksheets/sheet1.xml").decode("utf-8")
+            isi_s2 = arsip_v1.read("xl/worksheets/sheet2.xml").decode("utf-8")
+            self.assertNotIn("Budi Vendor Rahasia", isi_s1)
+            self.assertNotIn("DT-61", isi_s1)
+            self.assertNotIn("Budi Vendor Rahasia", isi_s2)
+
+        unduh_harian_v1 = self.client.get(
+            reverse("monitoring:ekspor_laporan"), {"tanggal": tanggal_str}
+        )
+        with zipfile.ZipFile(BytesIO(unduh_harian_v1.content)) as arsip_hv1:
+            isi_hv1 = arsip_hv1.read("xl/worksheets/sheet1.xml").decode("utf-8")
+            self.assertIn("Vendor Satu", isi_hv1)
+            self.assertNotIn("Vendor Dua", isi_hv1)
+
+    def test_playback_rute_gps_downsampling_dan_catatan_status_lapangan(self):
+        mulai = timezone.now().replace(microsecond=0) - timedelta(hours=3)
+        sesi = SesiShift.objects.create(
+            kode="shf_playback_650",
+            pengemudi=self.sopir1,
+            truk=self.truk1,
+            ekspeditur=self.vendor1,
+            instalasi=uuid4(),
+            mulai=mulai,
+            selesai=mulai + timedelta(hours=2),
+            cara_selesai=SesiShift.CaraSelesai.MANUAL,
+            ritase=1,
+        )
+        TitikGps.objects.bulk_create([
+            TitikGps(
+                sesi=sesi,
+                seq=i,
+                waktu_gps=mulai + timedelta(seconds=i * 10),
+                lat=-4.7840 - i * 0.00005,
+                lon=119.6190 - i * 0.0001,
+                akurasi=5.0,
+                kecepatan=8.5,
+                arah=210.0,
+                kualitas_buruk=False,
+            )
+            for i in range(650)
+        ])
+        KejadianPerangkat.objects.create(
+            sesi=sesi,
+            waktu=mulai + timedelta(minutes=15),
+            jenis=KejadianPerangkat.Jenis.KENDALA_ANTREAN,
+        )
+        KejadianPerangkat.objects.create(
+            sesi=sesi,
+            waktu=mulai + timedelta(minutes=32),
+            jenis=KejadianPerangkat.Jenis.KENDALA_SELESAI,
+        )
+
+        jejak = jejak_gps_sesi(sesi)
+        self.assertEqual(len(jejak["titik_waktu"]), 600)
+        self.assertAlmostEqual(jejak["titik_waktu"][0][0], -4.7840, places=5)
+        self.assertAlmostEqual(jejak["titik_waktu"][-1][0], round(-4.7840 - 649 * 0.00005, 6), places=5)
+
+        self.client.force_login(self.admin)
+        detail = self.client.get(reverse("monitoring:detail_sesi_armada", args=[sesi.kode]))
+        self.assertEqual(detail.status_code, 200)
+        self.assertContains(detail, "data-playback-sesi")
+        self.assertContains(detail, 'id="data-titik-waktu-sesi"')
+        self.assertContains(detail, "Catatan status lapangan")
+        self.assertContains(detail, "Antrean muat / bongkar padat")
+        self.assertContains(detail, "Kendala selesai · lanjut jalan")

@@ -242,6 +242,11 @@ class KejadianPerangkat(models.Model):
         BOOT = "boot", "Perangkat menyala ulang"
         OPSI_PENGEMBANG = "dev_options_on", "Opsi pengembang aktif"
         LOKASI_PALSU = "mock_location", "Lokasi palsu (Fake GPS)"
+        KENDALA_BAN_MESIN = "issue_mechanical", "Kendala ban / mesin"
+        KENDALA_ANTREAN = "issue_queue", "Antrean muat / bongkar padat"
+        KENDALA_JALAN = "issue_road", "Hambatan jalur / cuaca"
+        ISTIRAHAT = "driver_rest", "Sopir istirahat"
+        KENDALA_SELESAI = "issue_resolved", "Kendala selesai · lanjut jalan"
 
     sesi = models.ForeignKey(SesiShift, on_delete=models.CASCADE, related_name="kejadian")
     waktu = models.DateTimeField()
