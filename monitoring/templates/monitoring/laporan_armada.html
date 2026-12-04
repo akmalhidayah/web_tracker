@@ -115,7 +115,7 @@
               {% endfor %}
             </nav>
           {% endif %}
-          <form class="fleet-search-form" method="get" action="{% url 'monitoring:laporan_armada' %}">
+          <form class="fleet-search-form{% if cari %} is-expanded{% endif %}" data-form-cari-armada method="get" action="{% url 'monitoring:laporan_armada' %}">
             <input type="hidden" name="tanggal" value="{{ tanggal|date:'Y-m-d' }}">
             {% if filter_ekspeditur %}<input type="hidden" name="ekspeditur" value="{{ filter_ekspeditur }}">{% endif %}
             <label for="cari-sesi" class="visually-hidden">Cari pengemudi atau nomor lambung</label>
@@ -126,9 +126,9 @@
               value="{{ cari }}"
               maxlength="120"
               data-cari-kartu-armada
-              placeholder="Cari no. lambung atau pengemudi…"
+              placeholder="Cari no. lambung / sopir…"
             >
-            <button type="submit" class="fleet-search-btn" aria-label="Cari sesi armada" title="Cari">
+            <button type="submit" class="fleet-search-btn" data-tombol-cari-armada aria-label="Cari sesi armada" title="Cari nomor lambung atau pengemudi">
               {% include 'monitoring/partials/ikon.html' with ikon='cari' only %}
             </button>
           </form>

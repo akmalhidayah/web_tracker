@@ -304,6 +304,8 @@
 
   const inputCariKartu = document.querySelector('[data-cari-kartu-armada]');
   if (inputCariKartu) {
+    const formCari = inputCariKartu.closest('[data-form-cari-armada]');
+    const tombolCari = formCari?.querySelector('[data-tombol-cari-armada]');
     const daftarKartu = Array.from(document.querySelectorAll('.fleet-unit-card[data-kata-cari]'));
     const pesanKosong = document.querySelector('[data-kosong-filter-kartu]');
     const saringKartu = () => {
@@ -318,5 +320,38 @@
       if (pesanKosong) pesanKosong.hidden = tampil > 0;
     };
     inputCariKartu.addEventListener('input', saringKartu);
+
+    if (formCari && tombolCari) {
+      tombolCari.addEventListener('click', (event) => {
+        if (!formCari.classList.contains('is-expanded')) {
+          event.preventDefault();
+          formCari.classList.add('is-expanded');
+          window.requestAnimationFrame(() => inputCariKartu.focus());
+          return;
+        }
+        if (inputCariKartu.value.trim() === '') {
+          event.preventDefault();
+          formCari.classList.remove('is-expanded');
+          inputCariKartu.blur();
+        }
+      });
+
+      inputCariKartu.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' && inputCariKartu.value.trim() === '') {
+          formCari.classList.remove('is-expanded');
+          inputCariKartu.blur();
+        }
+      });
+
+      document.addEventListener('click', (event) => {
+        if (
+          formCari.classList.contains('is-expanded') &&
+          !formCari.contains(event.target) &&
+          inputCariKartu.value.trim() === ''
+        ) {
+          formCari.classList.remove('is-expanded');
+        }
+      });
+    }
   }
 })();

@@ -1856,20 +1856,31 @@ a.fleet-cal-day:hover:not(.is-selected) {
 .fleet-board-toolbar {
   flex: none;
   display: flex;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  min-width: 0;
 }
 .fleet-board-tabs {
-  flex: 1 1 340px;
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 6px;
   padding: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
 }
+.fleet-board-tabs::-webkit-scrollbar { display: none; }
 .fleet-board-tabs a {
-  min-height: 32px;
+  flex: none;
+  min-height: 33px;
   padding: 4px 11px;
   border-radius: 8px;
   font-size: .77rem;
+  white-space: nowrap;
 }
 .fleet-board-tabs a[aria-current] {
   border-color: #2f266e;
@@ -1881,20 +1892,37 @@ a.fleet-cal-day:hover:not(.is-selected) {
   position: relative;
   display: flex;
   align-items: center;
-  flex: 0 1 250px;
-  min-width: 196px;
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
   margin-left: auto;
+  transition: width .22s cubic-bezier(.22, 1, .36, 1);
+}
+.fleet-search-form.is-expanded,
+.fleet-search-form:focus-within {
+  width: min(228px, 46vw);
 }
 .fleet-search-form input[type="search"] {
   width: 100%;
+  height: 34px;
   min-height: 34px;
-  padding: 5px 34px 5px 11px;
-  border: 1px solid var(--line);
+  padding: 0;
+  border: 1px solid transparent;
   border-radius: 9px;
-  background: var(--background);
+  background: transparent;
   color: var(--ink);
   font-size: .78rem;
-  transition: border-color .15s ease, background-color .15s ease, box-shadow .15s ease;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity .16s ease, padding .18s ease, border-color .15s ease, background-color .15s ease, box-shadow .15s ease;
+}
+.fleet-search-form.is-expanded input[type="search"],
+.fleet-search-form:focus-within input[type="search"] {
+  padding: 5px 34px 5px 11px;
+  border-color: var(--line);
+  background: var(--background);
+  opacity: 1;
+  pointer-events: auto;
 }
 .fleet-search-form input[type="search"]:focus {
   outline: none;
@@ -1904,23 +1932,39 @@ a.fleet-cal-day:hover:not(.is-selected) {
 }
 .fleet-search-btn {
   position: absolute;
-  inset-inline-end: 3px;
+  inset-inline-end: 0;
   display: inline-grid;
   place-items: center;
-  width: 27px;
-  height: 27px;
+  width: 34px;
+  height: 34px;
   padding: 0;
-  border: 0;
+  border: 1px solid var(--chrome-tint);
+  border-radius: 9px;
+  background: var(--chrome-light);
+  color: var(--chrome-strong);
+  cursor: pointer;
+  transition: width .16s ease, height .16s ease, inset-inline-end .16s ease, background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.fleet-search-btn:hover {
+  background: var(--chrome-tint);
+  color: var(--chrome-strong);
+}
+.fleet-search-form.is-expanded .fleet-search-btn,
+.fleet-search-form:focus-within .fleet-search-btn {
+  inset-inline-end: 3px;
+  width: 28px;
+  height: 28px;
+  border-color: transparent;
   border-radius: 7px;
   background: transparent;
   color: var(--muted);
-  cursor: pointer;
 }
-.fleet-search-btn:hover {
+.fleet-search-form.is-expanded .fleet-search-btn:hover,
+.fleet-search-form:focus-within .fleet-search-btn:hover {
   background: var(--chrome-light);
   color: var(--chrome-strong);
 }
-.fleet-search-btn svg { width: 14px; height: 14px; }
+.fleet-search-btn svg { width: 15px; height: 15px; }
 
 /* Kartu unit super ringkas menyerupai kapsul [🚛 DT-31  ⓘ] */
 .fleet-card-grid {
@@ -2067,9 +2111,9 @@ a.fleet-cal-day:hover:not(.is-selected) {
   }
 }
 @media (max-width: 560px) {
-  .fleet-search-form {
-    flex: 1 1 100%;
-    margin-left: 0;
+  .fleet-search-form.is-expanded,
+  .fleet-search-form:focus-within {
+    width: min(196px, 58vw);
   }
   .fleet-card-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
