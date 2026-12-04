@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#811722">
   <title>Masuk | Tracker Clinker Tonasa</title>
   <link rel="icon" type="image/png" sizes="32x32" href="{% aset_versi 'monitoring/favicon.png' %}">
+  <script src="{% aset_versi 'monitoring/tema.js' %}"></script>
   <link rel="stylesheet" href="{% aset_versi 'monitoring/dashboard.css' %}">
   <script src="{% aset_versi 'monitoring/masuk.js' %}" defer></script>
 </head>
@@ -50,8 +51,46 @@
           <img src="{% static 'monitoring/logo_semen_tonasa.png' %}" width="30" height="30" alt="Semen Tonasa">
         </div>
       </div>
+
+      <div class="login-scene-bottom">
+        {% if apk_tersedia %}
+          <button
+            type="button"
+            class="login-apk-card"
+            data-buka-apk
+            aria-haspopup="dialog"
+            aria-controls="dialog-unduh-apk"
+          >
+            <span class="login-apk-card-icon" aria-hidden="true">
+              {% include 'monitoring/partials/ikon.html' with ikon='unduh' only %}
+            </span>
+            <span class="login-apk-card-text">
+              <strong>Aplikasi Sopir Android · v{{ apk_versi }}</strong>
+              <small>Ketuk untuk mengunduh APK resmi{% if apk_ukuran %} ({{ apk_ukuran }}){% endif %}</small>
+            </span>
+          </button>
+        {% else %}
+          <div class="login-apk-card is-static">
+            <span class="login-apk-card-text">
+              <strong>Sistem Pemantauan Armada Clinker</strong>
+              <small>Versi rilis v{{ apk_versi }} · PT Semen Tonasa</small>
+            </span>
+          </div>
+        {% endif %}
+      </div>
     </div>
     <section class="login-panel" aria-labelledby="judul-masuk">
+      <button
+        type="button"
+        class="theme-toggle login-theme-toggle"
+        data-toggle-tema
+        aria-label="Aktifkan tema gelap"
+        title="Ganti tema Terang / Gelap"
+        aria-pressed="false"
+      >
+        <span class="theme-icon-moon">{% include 'monitoring/partials/ikon.html' with ikon='bulan' only %}</span>
+        <span class="theme-icon-sun">{% include 'monitoring/partials/ikon.html' with ikon='matahari' only %}</span>
+      </button>
       <div class="login-card">
         <header class="login-heading">
           <h1 id="judul-masuk">Masuk ke dashboard</h1>
@@ -83,13 +122,21 @@
           <button type="submit" class="button login-submit">Masuk</button>
         </form>
         {% if google_tersedia %}
-          <div class="login-divider" lang="en">OR</div>
+          <div class="login-divider">ATAU</div>
           <form method="post" action="{% url 'monitoring:masuk_google' %}" class="login-google">
             {% csrf_token %}
             <input type="hidden" name="next" value="{{ next }}">
             {% include 'monitoring/partials/tombol_google.html' with label='Masuk dengan Google' only %}
           </form>
         {% endif %}
+        <footer class="login-version-footer">
+          <span class="login-version-pill">Versi {{ apk_versi }}</span>
+          {% if apk_tersedia %}
+            <button type="button" class="login-apk-inline" data-buka-apk>
+              Unduh APK Sopir
+            </button>
+          {% endif %}
+        </footer>
       </div>
     </section>
   </main>

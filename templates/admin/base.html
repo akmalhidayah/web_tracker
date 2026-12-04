@@ -6,6 +6,7 @@
 {% block responsive %}
   {{ block.super }}
   <link rel="icon" type="image/png" sizes="32x32" href="{% aset_versi 'monitoring/favicon.png' %}">
+  <script src="{% aset_versi 'monitoring/tema.js' %}"></script>
   <link rel="stylesheet" href="{% aset_versi 'monitoring/dashboard.css' %}">
   <link rel="stylesheet" href="{% aset_versi 'monitoring/admin.css' %}">
   {% if has_permission and not is_popup %}

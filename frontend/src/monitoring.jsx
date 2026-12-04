@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { Boxes, ChevronRight, Layers, LocateFixed, Maximize, Minimize, PanelRightClose, PanelRightOpen, Route, Search, TriangleAlert, Truck, X } from "lucide-react";
+import { Boxes, Calendar, ChevronDown, ChevronRight, ChevronUp, Cloud, CloudLightning, CloudRain, Globe, LocateFixed, Maximize, Minimize, PanelRightClose, PanelRightOpen, Route, Search, Sun, TriangleAlert, Truck, X } from "lucide-react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 
@@ -151,39 +151,131 @@ function JamPeta() {
   );
 }
 
-function KalenderPeta({ tanggal, tanggalPeta, hariIni, pilihTanggal, operasional, children }) {
+function ikonKategoriCuaca(kategori) {
+  if (kategori === "petir") return CloudLightning;
+  if (kategori === "hujan" || kategori === "hujan_lebat" || kategori === "gerimis") return CloudRain;
+  if (kategori === "cerah") return Sun;
+  return Cloud;
+}
+
+function LencanaCuacaRute({ cuaca }) {
+  const menuRef = useRef(null);
+
+  useEffect(() => {
+    const tutupLuar = (event) => {
+      if (menuRef.current?.open && !menuRef.current.contains(event.target)) {
+        menuRef.current.open = false;
+      }
+    };
+    const tutupEsc = (event) => {
+      if (event.key === "Escape" && menuRef.current?.open) {
+        menuRef.current.open = false;
+      }
+    };
+    document.addEventListener("click", tutupLuar);
+    document.addEventListener("keydown", tutupEsc);
+    return () => {
+      document.removeEventListener("click", tutupLuar);
+      document.removeEventListener("keydown", tutupEsc);
+    };
+  }, []);
+
+  if (!cuaca?.tersedia || !cuaca.muat || !cuaca.bongkar) return null;
+  const { muat, bongkar, tingkat = "normal", pesan_k3: pesanK3, diperbarui } = cuaca;
+  const kategoriUtama =
+    tingkat === "bahaya" || muat.kategori.includes("hujan") || muat.kategori === "gerimis" || muat.kategori === "petir"
+      ? muat.kategori
+      : bongkar.kategori.includes("hujan") || bongkar.kategori === "gerimis" || bongkar.kategori === "petir"
+        ? bongkar.kategori
+        : muat.kategori;
+  const IkonCuaca = ikonKategoriCuaca(kategoriUtama);
+
+  return (
+    <details className="map-weather-menu" ref={menuRef}>
+      <summary
+        className={`map-weather-pill is-${tingkat}`}
+        title="Lihat rincian cuaca koridor Tambang Tonasa & Dermaga Biringkassi"
+      >
+        <IkonCuaca size={14} aria-hidden="true" />
+        <span>Tambang {muat.suhu_c}° · Dermaga {bongkar.suhu_c}°</span>
+      </summary>
+      <div className="map-weather-popover" role="region" aria-label="Cuaca koridor rute hauling">
+        <div className="map-weather-head">
+          <strong>Cuaca Koridor Rute</strong>
+          {diperbarui && <small>{diperbarui}</small>}
+        </div>
+        <div className="map-weather-grid">
+          <div className="map-weather-point">
+            <span className="map-weather-tag">Area Muat</span>
+            <strong>{muat.nama}</strong>
+            <span className="map-weather-temp">{muat.suhu_c}°C · {muat.kondisi}</span>
+            <small>Peluang hujan {muat.peluang_hujan}% · Angin {muat.angin_kmh} km/j</small>
+          </div>
+          <div className="map-weather-point">
+            <span className="map-weather-tag">Area Bongkar</span>
+            <strong>{bongkar.nama}</strong>
+            <span className="map-weather-temp">{bongkar.suhu_c}°C · {bongkar.kondisi}</span>
+            <small>Peluang hujan {bongkar.peluang_hujan}% · Angin {bongkar.angin_kmh} km/j</small>
+          </div>
+        </div>
+        {pesanK3 && (
+          <p className={`map-weather-k3 is-${tingkat}`}>{pesanK3}</p>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function KalenderPeta({ tanggal, tanggalPeta, hariIni, pilihTanggal, operasional, kalenderTerbuka, cuaca, children }) {
   const terpilih = new Date(tanggal);
   const geser = (hari) => new Date(terpilih.getTime() + hari * MILIDETIK_PER_HARI);
   const awal = (terpilih.getUTCDay() + 6) % 7;
   const pekan = Array.from({ length: 7 }, (_, indeks) => geser(indeks - awal));
   const iso = (hari) => hari.toISOString().slice(0, 10);
+  const sedangLive = tanggal === tanggalPeta;
+  const tampilkanPekan = kalenderTerbuka || !sedangLive;
 
   return (
     <div className="map-calendar">
       <div className="map-calendar-heading">
-        <JamPeta />
+        <div className="map-status-bar">
+          {operasional && sedangLive ? (
+            <span className="map-live-pill" title="Pemantauan posisi langsung aktif">
+              <span className="map-live-dot" aria-hidden="true" />
+              LIVE
+            </span>
+          ) : (
+            <span className="map-history-pill">
+              {sedangLive ? "SIMULASI" : `RIWAYAT · ${TANGGAL_SINGKAT_WITA.format(new Date(`${tanggal}T00:00:00Z`))}`}
+            </span>
+          )}
+          <JamPeta />
+          <LencanaCuacaRute cuaca={cuaca} />
+        </div>
         {children}
       </div>
-      <div className="map-week-days" role="group" aria-label="Tanggal data peta">
-        {pekan.map((hari) => {
-          const nilai = iso(hari);
-          const punyaPosisi = nilai === tanggalPeta;
-          const label = TANGGAL_KALENDER.format(hari);
+      {tampilkanPekan && (
+        <div className="map-week-days" role="group" aria-label="Tanggal data peta">
+          {pekan.map((hari) => {
+            const nilai = iso(hari);
+            const punyaPosisi = nilai === tanggalPeta;
+            const label = TANGGAL_KALENDER.format(hari);
 
-          return (
-            <button
-              className="map-day" type="button" key={nilai} disabled={nilai > hariIni}
-              aria-label={punyaPosisi ? `${label}, ${operasional ? "data posisi tersedia" : "data simulasi tersedia"}` : label}
-              aria-pressed={nilai === tanggal} aria-current={nilai === hariIni ? "date" : undefined}
-              onClick={() => pilihTanggal(nilai)}
-            >
-              <span>{HARI_KALENDER.format(hari)}</span>
-              <time dateTime={nilai}>{hari.getUTCDate()}</time>
-              {punyaPosisi && <span className="map-day-dot" aria-hidden="true" />}
-            </button>
-          );
-        })}
-      </div>
+            return (
+              <button
+                className="map-day" type="button" key={nilai} disabled={nilai > hariIni}
+                aria-label={punyaPosisi ? `${label}, ${operasional ? "data posisi tersedia" : "data simulasi tersedia"}` : label}
+                aria-pressed={nilai === tanggal} aria-current={nilai === hariIni ? "date" : undefined}
+                onClick={() => pilihTanggal(nilai)}
+              >
+                <span>{HARI_KALENDER.format(hari)}</span>
+                <time dateTime={nilai}>{hari.getUTCDate()}</time>
+                {punyaPosisi && <span className="map-day-dot" aria-hidden="true" />}
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -225,6 +317,29 @@ function titikDalamPoligon(posisi, poligon) {
 }
 
 function LegendaPeta({ ekspeditur, truk }) {
+  const [terbuka, setTerbuka] = useState(() => {
+    try {
+      const simpanan = window.localStorage.getItem("tracker-tonasa.legenda-peta");
+      if (simpanan === "tertutup") return false;
+      if (simpanan === "terbuka") return true;
+    } catch {
+      /* Gunakan bawaan menurut ukuran layar. */
+    }
+    return !window.matchMedia("(max-width: 680px)").matches;
+  });
+
+  const ubahTerbuka = () => {
+    setTerbuka((lama) => {
+      const baru = !lama;
+      try {
+        window.localStorage.setItem("tracker-tonasa.legenda-peta", baru ? "terbuka" : "tertutup");
+      } catch {
+        /* Abaikan bila penyimpanan dibatasi browser. */
+      }
+      return baru;
+    });
+  };
+
   const ringkasanVendor = useMemo(() => {
     const peta = {};
     for (const unit of truk) {
@@ -236,43 +351,57 @@ function LegendaPeta({ ekspeditur, truk }) {
   }, [truk]);
 
   return (
-    <aside className="map-legend" aria-label="Legenda peta">
-      <div className="legend-group">
-        <h3>Ekspeditur</h3>
-        <ul className="legend" aria-label="Warna ikon truk dan jumlah aktif per ekspeditur">
-          {ekspeditur.map((vendor) => {
-            const hitung = ringkasanVendor[vendor.id];
-            const aktif = hitung ? hitung.aktif : (vendor.aktif ?? 0);
-            const total = hitung ? hitung.total : (vendor.total ?? 0);
-            return (
-              <li
-                key={vendor.id}
-                style={gayaEkspeditur(vendor)}
-                title={`${vendor.nama}: ${aktif} aktif dari ${total} armada`}
-              >
-                <Truck size={14} className="legend-truck" aria-hidden="true" />
-                <span className="legend-vendor-label">{vendor.singkat}</span>
-                <span className="legend-count">({aktif}/{total})</span>
-              </li>
-            );
-          })}
-        </ul>
-      </div>
-      <div className="legend-group">
-        <h3>Status truk</h3>
-        <ul className="legend" aria-label="Warna titik status">
-          {Object.entries(STATUS).map(([id, label]) => (
-            <li key={id} title={id === "terlambat" ? "Data lebih dari 10 menit" : undefined}>
-              <span className={`status-dot tone-${id}`} />{label}
-            </li>
-          ))}
-        </ul>
-      </div>
+    <aside className={`map-legend${terbuka ? "" : " is-collapsed"}`} aria-label="Legenda peta">
+      <button
+        type="button"
+        className="map-legend-toggle"
+        aria-expanded={terbuka}
+        onClick={ubahTerbuka}
+        title={terbuka ? "Ciutkan legenda peta" : "Tampilkan legenda peta"}
+      >
+        <span>Legenda peta</span>
+        {terbuka ? <ChevronDown size={15} aria-hidden="true" /> : <ChevronUp size={15} aria-hidden="true" />}
+      </button>
+      {terbuka && (
+        <div className="map-legend-body">
+          <div className="legend-group">
+            <h3>Ekspeditur</h3>
+            <ul className="legend" aria-label="Warna ikon truk dan jumlah aktif per ekspeditur">
+              {ekspeditur.map((vendor) => {
+                const hitung = ringkasanVendor[vendor.id];
+                const aktif = hitung ? hitung.aktif : (vendor.aktif ?? 0);
+                const total = hitung ? hitung.total : (vendor.total ?? 0);
+                return (
+                  <li
+                    key={vendor.id}
+                    style={gayaEkspeditur(vendor)}
+                    title={`${vendor.nama}: ${aktif} aktif dari ${total} armada`}
+                  >
+                    <Truck size={14} className="legend-truck" aria-hidden="true" />
+                    <span className="legend-vendor-label">{vendor.singkat}</span>
+                    <span className="legend-count">({aktif}/{total})</span>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+          <div className="legend-group">
+            <h3>Status truk</h3>
+            <ul className="legend" aria-label="Warna titik status">
+              {Object.entries(STATUS).map(([id, label]) => (
+                <li key={id} title={id === "terlambat" ? "Data lebih dari 10 menit" : undefined}>
+                  <span className={`status-dot tone-${id}`} />{label}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
     </aside>
   );
 }
 
-function PetaArmada({ data, semuaTruk, ekspeditur, truk, terpilih, pilihTruk, modeWallboard, ubahWallboard, hariIni }) {
+function PetaArmada({ data, semuaTruk, ekspeditur, truk, terpilih, pilihTruk, modeWallboard, ubahWallboard, hariIni, cuaca }) {
   const operasional = data.mode === "operasional";
   const tanggalPeta = data.waktu.slice(0, 10);
   const [tanggal, pilihTanggal] = useState(tanggalPeta);
@@ -297,11 +426,31 @@ function PetaArmada({ data, semuaTruk, ekspeditur, truk, terpilih, pilihTruk, mo
   const trukBerjalan = useRef([]);
   const waktuGerak = useRef({ detik: 0 });
   const lintasan = useMemo(() => buatLintasan(data.rute), [data.rute]);
-  const [detailPeta, setDetailPeta] = useState(false);
+  const [gayaPeta, setGayaPeta] = useState(() => {
+    try {
+      const simpanan = window.localStorage.getItem("tracker-tonasa.gaya-peta");
+      if (simpanan === "jalan" || simpanan === "satelit" || simpanan === "ringkas") return simpanan;
+    } catch {
+      /* Gunakan peta ringkas sebagai bawaan. */
+    }
+    return "ringkas";
+  });
+  const gayaPetaAwalRef = useRef(gayaPeta);
+  const [kalenderTerbuka, setKalenderTerbuka] = useState(false);
   const [ringkasGagal, setRingkasGagal] = useState(false);
   const [petaDasarTidakLengkap, setPetaDasarTidakLengkap] = useState(false);
   const [kurangiGerak, setKurangiGerak] = useState(() => window.matchMedia(KUERI_KURANGI_GERAK).matches);
   const [layarPenuh, setLayarPenuh] = useState(null);
+
+  const pilihGayaPeta = (modeBaru) => {
+    setGayaPeta(modeBaru);
+    peta.current?.aturGayaPeta(modeBaru);
+    try {
+      window.localStorage.setItem("tracker-tonasa.gaya-peta", modeBaru);
+    } catch {
+      /* Abaikan jika penyimpanan dibatasi browser. */
+    }
+  };
 
   useEffect(() => {
     if (tanggalPetaSebelumnya.current !== tanggalPeta) {
@@ -403,10 +552,15 @@ function PetaArmada({ data, semuaTruk, ekspeditur, truk, terpilih, pilihTruk, mo
       maxZoom: 19,
       attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · <a href="https://www.openstreetmap.org/fixthemap">Koreksi peta</a>',
     });
+    const satelit = L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}", {
+      maxNativeZoom: 18,
+      maxZoom: 19,
+      attribution: "Citra satelit &copy; Esri, Maxar, Earthstar Geographics",
+    });
     const kontrol = new AbortController();
     let layerAktif;
     let ringkas;
-    let modeDetail = false;
+    let modeGaya = gayaPetaAwalRef.current;
     const pasang = (layer) => {
       if (layerAktif === layer) return;
       layerAktif?.remove();
@@ -414,15 +568,19 @@ function PetaArmada({ data, semuaTruk, ekspeditur, truk, terpilih, pilihTruk, mo
       setPetaDasarTidakLengkap(false);
       layer.addTo(map);
     };
-    const tampilkanDetail = (detail) => {
-      modeDetail = detail;
-      if (detail) pasang(standar);
+    const aturGayaPeta = (mode) => {
+      modeGaya = mode;
+      if (mode === "satelit") pasang(satelit);
+      else if (mode === "jalan") pasang(standar);
       else if (ringkas) pasang(ringkas);
+      else pasang(standar);
     };
     const gunakanCadangan = () => {
       setRingkasGagal(true);
-      setDetailPeta(true);
-      tampilkanDetail(true);
+      if (modeGaya === "ringkas") {
+        setGayaPeta("jalan");
+        aturGayaPeta("jalan");
+      }
     };
     const pantauTile = (layer, cadangan) => {
       let gagal = false;
@@ -442,6 +600,12 @@ function PetaArmada({ data, semuaTruk, ekspeditur, truk, terpilih, pilihTruk, mo
       });
     };
     pantauTile(standar);
+    pantauTile(satelit, () => {
+      setGayaPeta("jalan");
+      aturGayaPeta("jalan");
+    });
+    if (modeGaya === "satelit") pasang(satelit);
+    else if (modeGaya === "jalan") pasang(standar);
     const batasWaktu = window.setTimeout(() => {
       kontrol.abort();
       gunakanCadangan();
@@ -450,7 +614,7 @@ function PetaArmada({ data, semuaTruk, ekspeditur, truk, terpilih, pilihTruk, mo
       if (kontrol.signal.aborted) return;
       ringkas = layer;
       pantauTile(ringkas, gunakanCadangan);
-      if (!modeDetail) pasang(ringkas);
+      if (modeGaya === "ringkas") pasang(ringkas);
     }).catch(() => {
       if (!kontrol.signal.aborted) gunakanCadangan();
     }).finally(() => window.clearTimeout(batasWaktu));
@@ -497,7 +661,7 @@ function PetaArmada({ data, semuaTruk, ekspeditur, truk, terpilih, pilihTruk, mo
 
     const layerJejak = L.layerGroup().addTo(map);
     const layerTruk = L.layerGroup().addTo(map);
-    peta.current = { map, lihatRute, layerTruk, layerJejak, tampilkanDetail };
+    peta.current = { map, lihatRute, layerTruk, layerJejak, aturGayaPeta };
     const observer = new ResizeObserver(() => map.invalidateSize({ debounceMoveend: true }));
     observer.observe(elemen.current);
     return () => {
@@ -734,25 +898,65 @@ function PetaArmada({ data, semuaTruk, ekspeditur, truk, terpilih, pilihTruk, mo
   return (
     <div className="map-slot" ref={wadah}>
       <section
-        className="panel map-panel" ref={panel} data-layar={layarPenuh} aria-label="Peta armada"
+        className="panel map-panel" ref={panel} data-layar={layarPenuh} data-gaya-peta={gayaPeta} aria-label="Peta armada"
         role={layarPenuh === "jendela" ? "dialog" : undefined}
         aria-modal={layarPenuh === "jendela" ? true : undefined}
       >
-        <KalenderPeta tanggal={tanggal} tanggalPeta={tanggalPeta} hariIni={data.hariIni ?? tanggalPeta} pilihTanggal={pilihTanggal} operasional={operasional}>
+        <KalenderPeta
+          tanggal={tanggal}
+          tanggalPeta={tanggalPeta}
+          hariIni={data.hariIni ?? tanggalPeta}
+          pilihTanggal={pilihTanggal}
+          operasional={operasional}
+          kalenderTerbuka={kalenderTerbuka}
+          cuaca={cuaca}
+        >
           <div className="map-actions" role="group" aria-label="Kontrol peta">
-            {!ringkasGagal && (
+            <div className="map-layer-switch" role="group" aria-label="Mode peta dasar">
+              {!ringkasGagal && (
+                <button
+                  type="button"
+                  className="map-layer-btn"
+                  aria-pressed={gayaPeta === "ringkas"}
+                  disabled={!adaPosisi}
+                  onClick={() => pilihGayaPeta("ringkas")}
+                  title="Peta bersih fokus rute"
+                >
+                  Ringkas
+                </button>
+              )}
               <button
-                type="button" className="button map-detail-toggle" aria-pressed={detailPeta}
-                aria-label="Detail peta" title="Detail peta" disabled={!adaPosisi}
-                onClick={() => {
-                  const detail = !detailPeta;
-                  setDetailPeta(detail);
-                  peta.current?.tampilkanDetail(detail);
-                }}
+                type="button"
+                className="map-layer-btn"
+                aria-pressed={gayaPeta === "jalan"}
+                disabled={!adaPosisi}
+                onClick={() => pilihGayaPeta("jalan")}
+                title="Peta jalan lengkap OpenStreetMap"
               >
-                <Layers size={18} aria-hidden="true" />
+                Jalan
               </button>
-            )}
+              <button
+                type="button"
+                className="map-layer-btn"
+                aria-pressed={gayaPeta === "satelit"}
+                disabled={!adaPosisi}
+                onClick={() => pilihGayaPeta("satelit")}
+                title="Citra satelit udara tambang & pelabuhan"
+              >
+                <Globe size={13} aria-hidden="true" />
+                <span>Satelit</span>
+              </button>
+            </div>
+            <button
+              type="button"
+              className="button map-calendar-toggle"
+              aria-pressed={kalenderTerbuka || tanggal !== tanggalPeta}
+              aria-label="Pilih tanggal peta"
+              title="Pilih tanggal riwayat peta"
+              onClick={() => setKalenderTerbuka((v) => !v)}
+            >
+              <Calendar size={17} aria-hidden="true" />
+            </button>
             <button type="button" className="button map-fit-button" aria-label="Lihat seluruh rute" title="Lihat seluruh rute" disabled={!adaPosisi} onClick={() => peta.current?.lihatRute()}>
               <LocateFixed size={18} aria-hidden="true" />
             </button>
@@ -1009,9 +1213,37 @@ function Monitoring({ dataAwal }) {
   const [filter, ubahFilter] = useState({ vendor: "", status: "", cari: "", cepat: "" });
   const [nomorTerpilih, pilihTruk] = useState(null);
   const [modeWallboard, setModeWallboard] = useState(false);
+  const [cuaca, setCuaca] = useState(null);
   const sesiAktifSebelumnya = useRef(new Map());
   const operasional = data.mode === "operasional";
   const hariIni = data.hariIni ?? data.waktu.slice(0, 10);
+
+  useEffect(() => {
+    if (!dataAwal.urlCuaca) return undefined;
+    let aktif = true;
+    const muatCuaca = async () => {
+      if (document.hidden || !aktif) return;
+      try {
+        const res = await window.fetch(dataAwal.urlCuaca, {
+          headers: { Accept: "application/json" },
+          credentials: "same-origin",
+          cache: "no-store",
+        });
+        if (aktif && res.ok && !res.redirected && res.headers.get("content-type")?.includes("application/json")) {
+          const json = await res.json();
+          if (aktif && json?.tersedia) setCuaca(json);
+        }
+      } catch {
+        /* Pertahankan status cuaca terakhir. */
+      }
+    };
+    muatCuaca();
+    const timer = window.setInterval(muatCuaca, 600_000);
+    return () => {
+      aktif = false;
+      window.clearInterval(timer);
+    };
+  }, [dataAwal.urlCuaca]);
 
   useEffect(() => {
     if (!dataAwal.urlArmada && !dataAwal.urlStreamArmada) return undefined;
@@ -1211,6 +1443,7 @@ function Monitoring({ dataAwal }) {
           modeWallboard={modeWallboard}
           ubahWallboard={() => setModeWallboard((v) => !v)}
           hariIni={hariIni}
+          cuaca={cuaca}
         />
         {!modeWallboard && (
           <DaftarArmada

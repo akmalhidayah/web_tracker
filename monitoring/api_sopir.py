@@ -32,6 +32,7 @@ from .akun_sopir import (
     truk_untuk_sopir,
     verifikasi_pin_sopir,
 )
+from .cuaca import ambil_cuaca_koridor_tonasa
 from .foto_profil import BATAS_FOTO_PROFIL, PESAN_FOTO_PROFIL, normalisasi_foto_profil
 from .google_auth import GoogleTidakTersedia, IdentitasGoogleTidakValid, verifikasi_identitas_google
 from .models import AkunSopir, KejadianPerangkat, Pengemudi, SesiLoginSopir, SesiShift
@@ -365,6 +366,13 @@ class InfoVersiAplikasiSopir(ApiSopir):
                 "url_unduh": url_unduh,
             }
         )
+
+
+class CuacaRuteSopir(ApiSopir):
+    throttle_classes = (BatasTelemetriSopir,)
+
+    def get(self, _request):
+        return Response(ambil_cuaca_koridor_tonasa())
 
 
 class MasukGoogleSopir(ApiGoogleSopir):

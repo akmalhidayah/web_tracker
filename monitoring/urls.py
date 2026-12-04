@@ -5,6 +5,7 @@ from .views_google import MasukTracker, callback_google, mulai_google, unduh_apk
 from .views import (
     GantiSandi,
     buat_laporan,
+    cuaca_operasional,
     detail_sesi_armada,
     ekspor_laporan,
     ekspor_laporan_armada,
@@ -34,6 +35,7 @@ urlpatterns = [
     path("monitoring/armada/", monitoring_armada, name="monitoring_armada"),
     path("monitoring/armada/jejak/<str:nomor>/", jejak_truk_aktif, name="jejak_truk_aktif"),
     path("monitoring/armada/stream/", monitoring_armada_stream, name="monitoring_armada_stream"),
+    path("monitoring/cuaca/", cuaca_operasional, name="cuaca_operasional"),
     path("pengemudi/<int:pk>/foto/", foto_pengemudi, name="foto_pengemudi"),
     path("pemberitahuan/", pemberitahuan, name="pemberitahuan"),
     path("laporan/", laporan, name="laporan"),

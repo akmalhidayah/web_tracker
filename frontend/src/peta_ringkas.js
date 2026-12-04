@@ -37,21 +37,50 @@ function gambarLapisan(kanvas, layer, properti, jenis, saring = () => true) {
   }
 }
 
+const PALET_PETA = {
+  terang: {
+    tanah: "#f1f2ee",
+    hijau: "#e6eee1",
+    industri: "#eceae5",
+    air: "#cfe5ec",
+    sungai: ["#c3dde7", 1.1],
+    jalanLokal: ["#fff", 1.15, "#dde1da", 1.9],
+    jalanUtama: ["#fff9e9", 2.2, "#ddd1b7", 3.2],
+  },
+  gelap: {
+    tanah: "#111723",
+    hijau: "#13201f",
+    industri: "#192131",
+    air: "#0a1220",
+    sungai: ["#162a45", 1.1],
+    jalanLokal: ["#243146", 1.15, "#161f2e", 1.9],
+    jalanUtama: ["#354663", 2.2, "#1c2739", 3.2],
+  },
+};
+
+function ambilPaletAktif() {
+  return document.documentElement.dataset.tema === "gelap" ? PALET_PETA.gelap : PALET_PETA.terang;
+}
+
 function gambarPeta(elemen, data, zoom) {
+  const palet = ambilPaletAktif();
   const ctx = elemen.getContext("2d");
+  ctx.save();
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.scale(elemen.width / 256, elemen.height / 256);
   ctx.lineJoin = "round";
   ctx.lineCap = "round";
-  ctx.fillStyle = "#f1f2ee";
+  ctx.fillStyle = palet.tanah;
   ctx.fillRect(0, 0, 256, 256);
-  gambarLapisan(ctx, data.landcover, "#e6eee1", 3, ({ class: jenis }) => jenis === "wood" || jenis === "grass");
-  gambarLapisan(ctx, data.landuse, "#eceae5", 3, ({ class: jenis }) => jenis === "industrial" || jenis === "quarry");
-  gambarLapisan(ctx, data.water, "#cfe5ec", 3);
-  gambarLapisan(ctx, data.waterway, ["#c3dde7", 1.1], 2, ({ class: jenis }) => jenis === "river" || jenis === "canal");
+  gambarLapisan(ctx, data.landcover, palet.hijau, 3, ({ class: jenis }) => jenis === "wood" || jenis === "grass");
+  gambarLapisan(ctx, data.landuse, palet.industri, 3, ({ class: jenis }) => jenis === "industrial" || jenis === "quarry");
+  gambarLapisan(ctx, data.water, palet.air, 3);
+  gambarLapisan(ctx, data.waterway, palet.sungai, 2, ({ class: jenis }) => jenis === "river" || jenis === "canal");
   if (zoom >= 12) {
-    gambarLapisan(ctx, data.transportation, ["#fff", 1.15, "#dde1da", 1.9], 2, ({ class: jenis }) => JALAN_LOKAL.has(jenis));
+    gambarLapisan(ctx, data.transportation, palet.jalanLokal, 2, ({ class: jenis }) => JALAN_LOKAL.has(jenis));
   }
-  gambarLapisan(ctx, data.transportation, ["#fff9e9", 2.2, "#ddd1b7", 3.2], 2, ({ class: jenis }) => JALAN_UTAMA.has(jenis));
+  gambarLapisan(ctx, data.transportation, palet.jalanUtama, 2, ({ class: jenis }) => JALAN_UTAMA.has(jenis));
+  ctx.restore();
 }
 
 export async function buatPetaRingkas(signal) {
@@ -59,6 +88,8 @@ export async function buatPetaRingkas(signal) {
   if (!respons.ok) throw new Error("Sumber peta ringkas tidak tersedia.");
   const { tiles: [url], maxzoom } = await respons.json();
   const unduhan = new WeakMap();
+  const cacheData = new WeakMap();
+  const tileAktif = new Set();
   const layer = L.gridLayer({ attribution: ATRIBUSI, maxNativeZoom: maxzoom, maxZoom: 19 });
   layer.createTile = (titik, selesai) => {
     const tile = document.createElement("canvas");
@@ -73,7 +104,10 @@ export async function buatPetaRingkas(signal) {
       })
       .then((buffer) => {
         if (kontrol.signal.aborted) return;
-        gambarPeta(tile, new VectorTile(new Pbf(new Uint8Array(buffer))).layers, titik.z);
+        const layers = new VectorTile(new Pbf(new Uint8Array(buffer))).layers;
+        cacheData.set(tile, { layers, zoom: titik.z });
+        tileAktif.add(tile);
+        gambarPeta(tile, layers, titik.z);
         selesai(null, tile);
       })
       .catch((error) => {
@@ -82,6 +116,24 @@ export async function buatPetaRingkas(signal) {
       .finally(() => unduhan.delete(tile));
     return tile;
   };
-  layer.on("tileunload", ({ tile }) => unduhan.get(tile)?.abort());
+  const segarkanTema = () => {
+    tileAktif.forEach((tile) => {
+      const info = cacheData.get(tile);
+      if (info) gambarPeta(tile, info.layers, info.zoom);
+    });
+  };
+  const pengamatTema = new MutationObserver(segarkanTema);
+  layer.on("add", () => {
+    segarkanTema();
+    pengamatTema.observe(document.documentElement, { attributes: true, attributeFilter: ["data-tema"] });
+  });
+  layer.on("remove", () => {
+    pengamatTema.disconnect();
+  });
+  layer.on("tileunload", ({ tile }) => {
+    unduhan.get(tile)?.abort();
+    tileAktif.delete(tile);
+    cacheData.delete(tile);
+  });
   return layer;
 }

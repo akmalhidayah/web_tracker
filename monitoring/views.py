@@ -19,6 +19,7 @@ from django.views.decorators.http import require_http_methods
 
 from .akun import ekspeditur_akun
 from .akun_sopir import simpan_akun_dan_penugasan_sopir
+from .cuaca import ambil_cuaca_koridor_tonasa
 from .google_auth import google_web_tersedia
 
 from .forms import BuatLaporanForm, PengemudiVendorForm, ProfilForm, TrukVendorForm
@@ -199,6 +200,7 @@ def _payload_monitoring(ekspeditur):
     peta["urlArmada"] = reverse("monitoring:monitoring_armada")
     peta["urlStreamArmada"] = reverse("monitoring:monitoring_armada_stream")
     peta["urlJejakDasar"] = reverse("monitoring:monitoring_armada") + "jejak/"
+    peta["urlCuaca"] = reverse("monitoring:cuaca_operasional")
     peta["intervalPollingDetik"] = 15
     return peta
 
@@ -278,6 +280,14 @@ def monitoring_armada_stream(request):
     respons["Cache-Control"] = "no-cache, no-store, must-revalidate"
     respons["X-Accel-Buffering"] = "no"
     return respons
+
+
+@never_cache
+@login_required
+@require_http_methods(["GET", "HEAD"])
+def cuaca_operasional(request):
+    _cakupan_dashboard(request.user)
+    return JsonResponse(ambil_cuaca_koridor_tonasa())
 
 
 @never_cache

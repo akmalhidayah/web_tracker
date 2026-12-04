@@ -505,15 +505,22 @@ class TelemetriDanShiftTests(TestCase):
         respons = self.client.get(reverse("api_versi_aplikasi_sopir"))
         self.assertEqual(respons.status_code, 200)
         data = respons.json()
-        self.assertEqual(data["versi"], "1.0.6")
-        self.assertEqual(data["build"], 8)
+        self.assertEqual(data["versi"], "1.0.7")
+        self.assertEqual(data["build"], 9)
         if data["tersedia"]:
             self.assertTrue(data["url_unduh"].endswith(reverse("monitoring:unduh_apk")))
 
         masuk_html = self.client.get(reverse("monitoring:masuk"))
         self.assertEqual(masuk_html.status_code, 200)
-        if data["tersedia"]:
-            self.assertContains(masuk_html, "Versi 1.0.6")
+        self.assertContains(masuk_html, "Versi 1.0.7")
+        self.assertContains(masuk_html, "data-toggle-tema")
+        self.assertContains(masuk_html, "tema.js")
+
+        self.client.force_login(self.admin)
+        dash_html = self.client.get(reverse("monitoring:monitoring"))
+        self.assertEqual(dash_html.status_code, 200)
+        self.assertContains(dash_html, "data-toggle-tema")
+        self.assertContains(dash_html, "tema.js")
 
     def test_lapor_kendala_tanpa_titik_gps_live_monitoring_notifikasi_dan_selesai(self):
         token = self.masuk_sopir("081234567891")
@@ -830,3 +837,68 @@ class TelemetriDanShiftTests(TestCase):
             publik = self.client.get(url, HTTP_HOST="tracker.dept-pmms.com").json()
             if publik["tersedia"]:
                 self.assertEqual(publik["url_unduh"], "https://tracker.dept-pmms.com/unduh/")
+
+    def test_api_cuaca_koridor_tonasa_sopir_web_cache_dan_fallback_gangguan(self):
+        from unittest.mock import Mock, patch
+        from django.core.cache import cache
+
+        cache.clear()
+        token = self.masuk_sopir("081234567891")
+
+        # Tanpa token sopir wajib ditolak (401).
+        tanpa_token = self.client.get(reverse("api_cuaca_sopir"))
+        self.assertEqual(tanpa_token.status_code, 401)
+
+        contoh_open_meteo = [
+            {
+                "current": {
+                    "temperature_2m": 27.6,
+                    "weather_code": 63,
+                    "wind_speed_10m": 14.2,
+                    "is_day": 1,
+                },
+                "hourly": {"precipitation_probability": [75] * 24},
+            },
+            {
+                "current": {
+                    "temperature_2m": 29.1,
+                    "weather_code": 3,
+                    "wind_speed_10m": 19.8,
+                    "is_day": 1,
+                },
+                "hourly": {"precipitation_probability": [50] * 24},
+            },
+        ]
+        respons_palsu = Mock()
+        respons_palsu.raise_for_status.return_value = None
+        respons_palsu.json.return_value = contoh_open_meteo
+
+        with patch("monitoring.cuaca.requests.get", return_value=respons_palsu) as panggil_http:
+            r1 = self.client.get(
+                reverse("api_cuaca_sopir"), HTTP_AUTHORIZATION=f"Bearer {token}"
+            )
+            self.assertEqual(r1.status_code, 200)
+            data = r1.json()
+            self.assertTrue(data["tersedia"])
+            self.assertEqual(data["tingkat"], "waspada")
+            self.assertIn("clinker", data["pesan_k3"].lower())
+            self.assertEqual(data["muat"]["suhu_c"], 28)
+            self.assertEqual(data["muat"]["kondisi"], "Hujan sedang")
+            self.assertEqual(data["bongkar"]["suhu_c"], 29)
+            self.assertEqual(panggil_http.call_count, 1)
+
+            # Endpoint cuaca web memakai cache yang sama tanpa memukul API eksternal ulang.
+            self.client.force_login(self.admin)
+            r_web = self.client.get(reverse("monitoring:cuaca_operasional"))
+            self.assertEqual(r_web.status_code, 200)
+            self.assertEqual(r_web.json()["muat"]["suhu_c"], 28)
+            self.assertEqual(panggil_http.call_count, 1)
+
+        # Jika cache segar habis dan jaringan eksternal timeout, tetap kembalikan cadangan dengan aman.
+        cache.delete("cuaca_koridor_tonasa_v1")
+        with patch("monitoring.cuaca.requests.get", side_effect=OSError("timeout")):
+            r_cadangan = self.client.get(
+                reverse("api_cuaca_sopir"), HTTP_AUTHORIZATION=f"Bearer {token}"
+            )
+            self.assertEqual(r_cadangan.status_code, 200)
+            self.assertTrue(r_cadangan.json()["tersedia"])

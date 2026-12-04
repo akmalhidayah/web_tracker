@@ -14,6 +14,17 @@
   {% if user.is_authenticated %}
     {% daftar_pemberitahuan as daftar_notif %}
     <div class="topbar-actions">
+      <button
+        type="button"
+        class="theme-toggle"
+        data-toggle-tema
+        aria-label="Aktifkan tema gelap"
+        title="Ganti tema Terang / Gelap"
+        aria-pressed="false"
+      >
+        <span class="theme-icon-moon">{% include 'monitoring/partials/ikon.html' with ikon='bulan' only %}</span>
+        <span class="theme-icon-sun">{% include 'monitoring/partials/ikon.html' with ikon='matahari' only %}</span>
+      </button>
       <details class="notif-menu" data-notif-url="{% url 'monitoring:pemberitahuan' %}" data-notif-user="{{ user.username }}">
         <summary class="notif-trigger" aria-label="Pemberitahuan" title="Pemberitahuan">
           {% include 'monitoring/partials/ikon.html' with ikon='lonceng' only %}

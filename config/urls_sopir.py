@@ -1,6 +1,7 @@
 from django.urls import path
 
 from monitoring.api_sopir import (
+    CuacaRuteSopir,
     HubungkanGoogleSopir,
     InfoVersiAplikasiSopir,
     KeluarSopir,
@@ -22,6 +23,7 @@ from monitoring.api_sopir import (
 urlpatterns = [
     path("api/v1/driver/login/", MasukSopir.as_view(), name="api_masuk_sopir"),
     path("api/v1/driver/app-version/", InfoVersiAplikasiSopir.as_view(), name="api_versi_aplikasi_sopir"),
+    path("api/v1/driver/weather/", CuacaRuteSopir.as_view(), name="api_cuaca_sopir"),
     path("api/v1/driver/google/config/", KonfigurasiGoogleSopir.as_view(), name="api_konfigurasi_google_sopir"),
     path("api/v1/driver/google/login/", MasukGoogleSopir.as_view(), name="api_masuk_google_sopir"),
     path("api/v1/driver/google/link/", HubungkanGoogleSopir.as_view(), name="api_hubungkan_google_sopir"),

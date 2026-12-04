@@ -1,4 +1,31 @@
 (() => {
+  const KUNCI_TEMA = 'tracker-tonasa.tema';
+  const daftarTombolTema = document.querySelectorAll('[data-toggle-tema]');
+  const sinkronkanTombolTema = () => {
+    const gelap = document.documentElement.dataset.tema === 'gelap';
+    const label = gelap ? 'Aktifkan tema terang' : 'Aktifkan tema gelap';
+    daftarTombolTema.forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(gelap));
+      btn.setAttribute('aria-label', label);
+      btn.title = label;
+    });
+  };
+  if (daftarTombolTema.length > 0) {
+    sinkronkanTombolTema();
+    daftarTombolTema.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const baru = document.documentElement.dataset.tema === 'gelap' ? 'terang' : 'gelap';
+        document.documentElement.dataset.tema = baru;
+        try {
+          window.localStorage.setItem(KUNCI_TEMA, baru);
+        } catch {
+          /* Tema tetap berlaku selama halaman terbuka. */
+        }
+        sinkronkanTombolTema();
+      });
+    });
+  }
+
   const tombol = document.querySelector('.login-password-toggle');
   const kolom = tombol && document.getElementById(tombol.getAttribute('aria-controls'));
   if (kolom) {

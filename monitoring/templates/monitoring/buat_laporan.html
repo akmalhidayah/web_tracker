@@ -1,5 +1,5 @@
 {% extends 'monitoring/base.html' %}
-{% load tz %}
+{% load tz l10n %}
 
 {% block judul %}Buat Laporan | Tracker Tonasa{% endblock %}
 {% block pengantar %}
@@ -44,10 +44,10 @@
           type="button"
           class="button report-autofill-btn"
           data-isi-otomatis-gps
-          data-ready="{{ sistem.armada_aktif }}"
-          data-operasi="{{ sistem.operasi }}"
-          data-ritase="{{ sistem.ritase }}"
-          data-volume="{{ sistem.volume_estimasi }}"
+          data-ready="{{ sistem.armada_aktif|unlocalize }}"
+          data-operasi="{{ sistem.operasi|unlocalize }}"
+          data-ritase="{{ sistem.ritase|unlocalize }}"
+          data-volume="{{ sistem.volume_estimasi|unlocalize }}"
         >
           Isi otomatis dari GPS
         </button>

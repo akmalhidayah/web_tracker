@@ -1,4 +1,31 @@
 (() => {
+  const KUNCI_TEMA = 'tracker-tonasa.tema';
+  const daftarTombolTema = document.querySelectorAll('[data-toggle-tema]');
+  const sinkronkanTombolTema = () => {
+    const gelap = document.documentElement.dataset.tema === 'gelap';
+    const label = gelap ? 'Aktifkan tema terang' : 'Aktifkan tema gelap';
+    daftarTombolTema.forEach((btn) => {
+      btn.setAttribute('aria-pressed', String(gelap));
+      btn.setAttribute('aria-label', label);
+      btn.title = label;
+    });
+  };
+  if (daftarTombolTema.length > 0) {
+    sinkronkanTombolTema();
+    daftarTombolTema.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const baru = document.documentElement.dataset.tema === 'gelap' ? 'terang' : 'gelap';
+        document.documentElement.dataset.tema = baru;
+        try {
+          localStorage.setItem(KUNCI_TEMA, baru);
+        } catch {
+          // Tema tetap aktif selama sesi halaman ini.
+        }
+        sinkronkanTombolTema();
+      });
+    });
+  }
+
   const tombol = document.querySelector('.sidebar-toggle');
   const sidebar = document.getElementById('sidebar-utama');
   if (!tombol || !sidebar) return;
@@ -244,10 +271,11 @@
     tombolIsiGps.addEventListener('click', () => {
       const form = document.querySelector('.report-entry-form');
       if (!form) return;
-      const operasi = Math.max(0, Number(tombolIsiGps.dataset.operasi) || 0);
-      const ready = Math.max(operasi, Number(tombolIsiGps.dataset.ready) || 0);
-      const ritase = Math.max(0, Number(tombolIsiGps.dataset.ritase) || 0);
-      const volume = Math.max(0, Number(tombolIsiGps.dataset.volume) || 0);
+      const bacaAngka = (mentah) => Math.max(0, Math.round(Number(String(mentah || '0').replace(/\./g, '').replace(',', '.')) || 0));
+      const operasi = bacaAngka(tombolIsiGps.dataset.operasi);
+      const ready = Math.max(operasi, bacaAngka(tombolIsiGps.dataset.ready));
+      const ritase = bacaAngka(tombolIsiGps.dataset.ritase);
+      const volume = bacaAngka(tombolIsiGps.dataset.volume);
 
       const aturNilai = (nama, nilai, hanyaJikaKosong = false) => {
         const input = form.querySelector(`[name="${nama}"]`);
