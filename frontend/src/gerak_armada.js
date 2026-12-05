@@ -47,6 +47,7 @@ export function buatLintasan(koordinat) {
         ruasRute.lon + fraksi * ruasRute.timur / skalaBujur,
       ],
       hadapKiri: arah * ruasRute.timur < 0,
+      arahDerajat: ((Math.atan2(arah * ruasRute.timur, arah * ruasRute.utara) * 180 / Math.PI) + 360) % 360,
     };
   }
 
@@ -59,9 +60,14 @@ export function gerakkanTruk(truk, lintasan, waktuGerak, kurangiGerak) {
   function perbaruiPosisi(milidetik) {
     waktuGerak.detik += milidetik / 1000;
     for (const { marker, jarakAwal, arah } of truk) {
-      const { posisi, hadapKiri } = lintasan.posisiBergerak(jarakAwal, arah, waktuGerak.detik);
+      const { posisi, hadapKiri, arahDerajat } = lintasan.posisiBergerak(jarakAwal, arah, waktuGerak.detik);
       marker.setLatLng(posisi);
-      marker.getElement()?.classList.toggle("pin-arah-balik", hadapKiri);
+      const elemen = marker.getElement();
+      if (elemen) {
+        elemen.classList.toggle("pin-arah-balik", hadapKiri);
+        elemen.style.setProperty("--arah-truk", `${arahDerajat.toFixed(1)}deg`);
+        elemen.dataset.adaArah = "true";
+      }
     }
   }
 

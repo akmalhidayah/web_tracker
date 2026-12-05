@@ -445,6 +445,55 @@ class TelemetriDanShiftTests(TestCase):
         self.assertFalse(any(s.startswith(("INSERT", "UPDATE", "DELETE")) for s in sql_duplikat))
         self.assertEqual(TitikGps.objects.filter(sesi__kode=kode_sesi).count(), 16)
 
+    def test_bongkar_10_detik_langsung_kosong_tanpa_syarat_kecepatan_dan_tanpa_keluar(self):
+        token = self.masuk_sopir("081234567891")
+        awal = timezone.now().replace(microsecond=0) - timedelta(minutes=5)
+        kode_sesi = self.kirim(
+            "api_mulai_shift_sopir", token, truk_id=self.truk1.pk, mulai=awal.isoformat()
+        ).json()["session_id"]
+
+        muat, jalan, bongkar = RUTE[0], RUTE[len(RUTE) // 2], AREA[1]["posisi"]
+
+        def pt(seq, detik, pos, spd=9.5):
+            return {
+                "seq": seq,
+                "t": (awal + timedelta(seconds=detik)).isoformat(),
+                "lat": pos[0],
+                "lon": pos[1],
+                "acc": 5.0,
+                "spd": spd,
+                "brg": 200.0,
+                "bat": 85,
+                "chg": False,
+            }
+
+        # Kecepatan tinggi (9.5 m/s) tetap sah di Muat, dan 9 detik di Bongkar masih berstatus 'bongkar'.
+        belum_10_detik = [
+            pt(0, 0, muat, 9.5),
+            pt(1, 5, muat, 9.5),
+            pt(2, 10, jalan, 11.0),
+            pt(3, 15, jalan, 11.0),
+            pt(4, 20, bongkar, 8.0),
+            pt(5, 29, bongkar, 8.0),
+        ]
+        r_tunggu = self.kirim(
+            "api_kirim_titik_sopir", token, session_id=kode_sesi, points=belum_10_detik
+        ).json()
+        self.assertEqual(r_tunggu["status"], "bongkar")
+        self.assertEqual(r_tunggu["ritase"], 0)
+
+        # Begitu genap >= 10 detik di dalam poligon Bongkar (t=30s), langsung menjadi 'kosong' + 1 ritase tanpa keluar poligon!
+        genap_10_detik_dan_parkir = [
+            pt(6, 30, bongkar, 7.0),
+            pt(7, 40, bongkar, 0.0),
+        ]
+        r_selesai = self.kirim(
+            "api_kirim_titik_sopir", token, session_id=kode_sesi, points=genap_10_detik_dan_parkir
+        ).json()
+        self.assertEqual(r_selesai["status"], "kosong")
+        self.assertEqual(r_selesai["ritase"], 1)
+        self.assertFalse(r_selesai["perlu_dicek"])
+
     def test_isolasi_simulasi_dari_monitoring_dan_laporan_operasional(self):
         # Saat database operasional kosong pun, Monitoring tetap mode operasional (bukan simulasi).
         self.client.force_login(self.admin)
@@ -942,3 +991,44 @@ class TelemetriDanShiftTests(TestCase):
             self.assertTrue(isi_cadangan["tersedia"])
             self.assertIn("Kab. Pangkep", isi_cadangan["lokasi_anda"]["nama"])
             self.assertNotIn("Jalur Hauling", isi_cadangan["lokasi_anda"]["nama"])
+
+    def test_arah_dihitung_otomatis_saat_bearing_gpx_nol(self):
+        token = self.masuk_sopir()
+        mulai = self.kirim("api_mulai_shift_sopir", token, truk_id=self.truk1.pk)
+        self.assertEqual(mulai.status_code, 201)
+        kode_sesi = mulai.json()["session_id"]
+        awal = timezone.now() - timedelta(minutes=2)
+
+        # Kirim 2 titik bergerak ke arah Timur (longitude bertambah) dengan brg=0.0 seperti simulasi GPX.
+        kirim_gpx = self.kirim(
+            "api_kirim_titik_sopir",
+            token,
+            session_id=kode_sesi,
+            truck_id=self.truk1.pk,
+            points=[
+                {
+                    "seq": 1,
+                    "t": awal.isoformat(),
+                    "lat": -4.8100,
+                    "lon": 119.5200,
+                    "acc": 8.0,
+                    "spd": 0.0,
+                    "brg": 0.0,
+                },
+                {
+                    "seq": 2,
+                    "t": (awal + timedelta(seconds=5)).isoformat(),
+                    "lat": -4.8100,
+                    "lon": 119.5210,
+                    "acc": 8.0,
+                    "spd": 0.0,
+                    "brg": 0.0,
+                },
+            ],
+        )
+        self.assertEqual(kirim_gpx.status_code, 200)
+        self.client.force_login(self.admin)
+        data = self.client.get(reverse("monitoring:monitoring_armada")).json()
+        peta_truk = {u["nomor"]: u for u in data["truk"]}
+        # Bergerak lurus ke Timur harus menghasilkan arah sekitar 90 derajat.
+        self.assertAlmostEqual(peta_truk["DT-31"]["arah"], 90.0, delta=2.0)

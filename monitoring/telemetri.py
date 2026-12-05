@@ -105,10 +105,25 @@ AREA_BAWAAN = (
             [-4.8174011, 119.4854002],
             [-4.8176876, 119.4814185],
         ],
-        durasi_minimum_detik=4,
-        versi=7,
+        durasi_minimum_detik=10,
+        versi=8,
     ),
 )
+
+
+def _jarak_meter(lat1, lon1, lat2, lon2):
+    d_lat = (lat2 - lat1) * 111_195.0
+    d_lon = (lon2 - lon1) * 111_195.0 * math.cos(math.radians((lat1 + lat2) * 0.5))
+    return math.hypot(d_lat, d_lon)
+
+
+def _hitung_arah_derajat(lat1, lon1, lat2, lon2):
+    rad1 = math.radians(lat1)
+    rad2 = math.radians(lat2)
+    d_lon = math.radians(lon2 - lon1)
+    y = math.sin(d_lon) * math.cos(rad2)
+    x = math.cos(rad1) * math.sin(rad2) - math.sin(rad1) * math.cos(rad2) * math.cos(d_lon)
+    return (math.degrees(math.atan2(y, x)) + 360.0) % 360.0
 
 
 def pastikan_area_bawaan():
@@ -136,8 +151,18 @@ def pastikan_area_bawaan():
             objek.lat_pin = item.lat_pin
             objek.lon_pin = item.lon_pin
             objek.poligon = item.poligon
+            objek.durasi_minimum_detik = item.durasi_minimum_detik
             objek.versi = item.versi
-            objek.save(update_fields=["nama", "lat_pin", "lon_pin", "poligon", "versi"])
+            objek.save(
+                update_fields=[
+                    "nama",
+                    "lat_pin",
+                    "lon_pin",
+                    "poligon",
+                    "durasi_minimum_detik",
+                    "versi",
+                ]
+            )
         dibuat += baru
     return dibuat
 
@@ -343,6 +368,7 @@ def _state_mesin_awal():
         "diam_sejak": None,
         "valid": False,
         "di_luar": 0,
+        "baru_selesai_bongkar": False,
         "siklus_muat": None,
         "siklus_tidak_lengkap": False,
         "perlu_dicek": False,
@@ -362,6 +388,7 @@ def _serialisasi_state_mesin(state):
         "diam_sejak": state["diam_sejak"].isoformat() if state["diam_sejak"] else None,
         "valid": bool(state["valid"]),
         "di_luar": int(state["di_luar"]),
+        "baru_selesai_bongkar": bool(state.get("baru_selesai_bongkar", False)),
         "siklus_muat": [siklus[0].isoformat(), siklus[1].isoformat()] if siklus else None,
         "siklus_tidak_lengkap": bool(state["siklus_tidak_lengkap"]),
         "perlu_dicek": bool(state["perlu_dicek"]),
@@ -386,6 +413,7 @@ def _urai_state_mesin(mentah):
         "diam_sejak": urai_waktu(mentah.get("diam_sejak")),
         "valid": bool(mentah.get("valid", False)),
         "di_luar": int(mentah.get("di_luar", 0)),
+        "baru_selesai_bongkar": bool(mentah.get("baru_selesai_bongkar", False)),
         "siklus_muat": (
             (urai_waktu(siklus[0]), urai_waktu(siklus[1]))
             if isinstance(siklus, list) and len(siklus) == 2
@@ -411,6 +439,7 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None):
     diam_sejak = state["diam_sejak"]
     valid = state["valid"]
     di_luar = state["di_luar"]
+    baru_selesai_bongkar = bool(state.get("baru_selesai_bongkar", False))
     siklus_muat = state["siklus_muat"]
     siklus_tidak_lengkap = state["siklus_tidak_lengkap"]
     perlu_dicek = state["perlu_dicek"]
@@ -449,15 +478,18 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None):
             ),
             None,
         )
+        if bongkar is None:
+            baru_selesai_bongkar = False
 
         if muat is not None and tahap in (TahapPerjalanan.BERMUATAN, TahapPerjalanan.BONGKAR):
             perlu_dicek = True
             tahap = TahapPerjalanan.MUAT
             area_durasi_min = muat.durasi_minimum_detik
             masuk_area = titik.waktu_gps
-            diam_sejak = titik.waktu_gps if abs(titik.kecepatan) <= AMBANG_DIAM_MPS else None
-            valid = bool(diam_sejak and muat.durasi_minimum_detik == 0)
+            diam_sejak = titik.waktu_gps
+            valid = muat.durasi_minimum_detik == 0
             di_luar = 0
+            baru_selesai_bongkar = False
             siklus_muat = None
             siklus_tidak_lengkap = False
             continue
@@ -467,11 +499,12 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None):
                 tahap = TahapPerjalanan.MUAT
                 area_durasi_min = muat.durasi_minimum_detik
                 masuk_area = titik.waktu_gps
-                diam_sejak = titik.waktu_gps if abs(titik.kecepatan) <= AMBANG_DIAM_MPS else None
-                valid = bool(diam_sejak and muat.durasi_minimum_detik == 0)
+                diam_sejak = titik.waktu_gps
+                valid = muat.durasi_minimum_detik == 0
                 di_luar = 0
+                baru_selesai_bongkar = False
                 siklus_tidak_lengkap = False
-            elif bongkar is not None:
+            elif bongkar is not None and not baru_selesai_bongkar:
                 perlu_dicek = True
             continue
 
@@ -480,9 +513,24 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None):
                 tahap = TahapPerjalanan.BONGKAR
                 area_durasi_min = bongkar.durasi_minimum_detik
                 masuk_area = titik.waktu_gps
-                diam_sejak = titik.waktu_gps if abs(titik.kecepatan) <= AMBANG_DIAM_MPS else None
-                valid = bool(diam_sejak and bongkar.durasi_minimum_detik == 0)
+                diam_sejak = titik.waktu_gps
                 di_luar = 0
+                if bongkar.durasi_minimum_detik == 0 and siklus_muat is not None:
+                    ritase_sah.append({
+                        "masuk_muat": siklus_muat[0],
+                        "keluar_muat": siklus_muat[1],
+                        "masuk_bongkar": masuk_area,
+                        "keluar_bongkar": titik.waktu_gps,
+                        "data_tidak_lengkap": siklus_tidak_lengkap,
+                    })
+                    tahap = TahapPerjalanan.KOSONG
+                    valid = False
+                    area_durasi_min = None
+                    siklus_muat = None
+                    siklus_tidak_lengkap = False
+                    baru_selesai_bongkar = True
+                else:
+                    valid = False
             continue
 
         sedang_muat = tahap == TahapPerjalanan.MUAT
@@ -490,18 +538,31 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None):
         durasi_min = (
             di_dalam.durasi_minimum_detik
             if di_dalam is not None
-            else (area_durasi_min if area_durasi_min is not None else 4)
+            else (area_durasi_min if area_durasi_min is not None else (4 if sedang_muat else 10))
         )
         if di_dalam is not None:
             di_luar = 0
             area_durasi_min = di_dalam.durasi_minimum_detik
-            if abs(titik.kecepatan) <= AMBANG_DIAM_MPS:
-                if diam_sejak is None:
-                    diam_sejak = titik.waktu_gps
-                if (titik.waktu_gps - diam_sejak).total_seconds() >= durasi_min:
+            if diam_sejak is None:
+                diam_sejak = titik.waktu_gps
+            if (titik.waktu_gps - diam_sejak).total_seconds() >= durasi_min:
+                if sedang_muat:
                     valid = True
-            else:
-                diam_sejak = None
+                elif siklus_muat is not None:
+                    ritase_sah.append({
+                        "masuk_muat": siklus_muat[0],
+                        "keluar_muat": siklus_muat[1],
+                        "masuk_bongkar": masuk_area,
+                        "keluar_bongkar": titik.waktu_gps,
+                        "data_tidak_lengkap": siklus_tidak_lengkap,
+                    })
+                    tahap = TahapPerjalanan.KOSONG
+                    valid = False
+                    diam_sejak = None
+                    area_durasi_min = None
+                    siklus_muat = None
+                    siklus_tidak_lengkap = False
+                    baru_selesai_bongkar = True
             continue
 
         diam_sejak = None
@@ -544,6 +605,7 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None):
         "diam_sejak": diam_sejak,
         "valid": valid,
         "di_luar": di_luar,
+        "baru_selesai_bongkar": baru_selesai_bongkar,
         "siklus_muat": siklus_muat,
         "siklus_tidak_lengkap": siklus_tidak_lengkap,
         "perlu_dicek": perlu_dicek,
@@ -807,9 +869,44 @@ def simpan_paket_telemetri(
                 or titik_terbaru.waktu_gps >= status_truk.waktu_gps
             )
             if perbarui_posisi:
+                arah_efektif = float(titik_terbaru.arah or 0.0)
+                if arah_efektif == 0.0:
+                    titik_acuan = None
+                    for kandidat in reversed(objek_titik_baru[:-1]):
+                        if _jarak_meter(
+                            kandidat.lat, kandidat.lon, titik_terbaru.lat, titik_terbaru.lon
+                        ) >= 2.0:
+                            titik_acuan = (kandidat.lat, kandidat.lon)
+                            break
+                    if (
+                        titik_acuan is None
+                        and status_truk.sesi_id == sesi.pk
+                        and status_truk.lat is not None
+                        and status_truk.lon is not None
+                        and _jarak_meter(
+                            status_truk.lat,
+                            status_truk.lon,
+                            titik_terbaru.lat,
+                            titik_terbaru.lon,
+                        )
+                        >= 2.0
+                    ):
+                        titik_acuan = (status_truk.lat, status_truk.lon)
+                    if titik_acuan is not None:
+                        arah_efektif = round(
+                            _hitung_arah_derajat(
+                                titik_acuan[0],
+                                titik_acuan[1],
+                                titik_terbaru.lat,
+                                titik_terbaru.lon,
+                            ),
+                            1,
+                        )
+                    elif status_truk.sesi_id == sesi.pk and status_truk.arah:
+                        arah_efektif = status_truk.arah
                 status_truk.lat = titik_terbaru.lat
                 status_truk.lon = titik_terbaru.lon
-                status_truk.arah = titik_terbaru.arah
+                status_truk.arah = arah_efektif
                 status_truk.kecepatan = titik_terbaru.kecepatan
                 status_truk.akurasi = titik_terbaru.akurasi
                 status_truk.waktu_gps = titik_terbaru.waktu_gps
