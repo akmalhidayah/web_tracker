@@ -37,8 +37,8 @@ from .templatetags.aset import aset_versi
 KUNCI_ALUR_GOOGLE = "alur_google"
 MASA_ALUR_GOOGLE = 600
 ASET_APK_SOPIR = "monitoring/unduhan/Tracker-Clinker-Tonasa.apk"
-VERSI_APK_TERBARU = "1.0.10"
-BUILD_APK_TERBARU = 12
+VERSI_APK_TERBARU = "1.0.11"
+BUILD_APK_TERBARU = 13
 
 
 def info_apk_sopir():

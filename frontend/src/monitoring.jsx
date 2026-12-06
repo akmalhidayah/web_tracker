@@ -785,23 +785,32 @@ function PetaArmada({ data, semuaTruk, ekspeditur, truk, terpilih, pilihTruk, mo
       const kelasDasar = `truck-pin tone-${unit.status}${sedangDiaudit ? " pin-audit-selesai" : ""}${hadapKiri ? " pin-arah-balik" : ""}${labelKendala ? " pin-kendala" : ""}`;
 
       if (!ada) {
-        const wadahPin = document.createDocumentFragment();
+        const ns = "http://www.w3.org/2000/svg";
         const panahArah = buatLabel("", "pin-arah");
         panahArah.setAttribute("aria-hidden", "true");
+        const svgPanah = document.createElementNS(ns, "svg");
+        svgPanah.setAttribute("viewBox", "0 0 20 14");
+        svgPanah.setAttribute("width", "19");
+        svgPanah.setAttribute("height", "13");
+        svgPanah.setAttribute("class", "pin-arah-ikon");
+        const jalurPanah = document.createElementNS(ns, "path");
+        jalurPanah.setAttribute("d", "M10 1.4 L18.4 12.6 L10 9.6 L1.6 12.6 Z");
+        svgPanah.append(jalurPanah);
+        panahArah.append(svgPanah);
+
         const gambarTruk = buatLabel("", "pin-truk");
         gambarTruk.setAttribute("aria-hidden", "true");
         gambarTruk.append(buatLabel("", "status-dot pin-status"));
         const bungkusPin = document.createElement("span");
         bungkusPin.className = "pin-wadah";
         bungkusPin.setAttribute("aria-hidden", "true");
-        bungkusPin.append(panahArah, gambarTruk);
-        wadahPin.append(bungkusPin);
+        bungkusPin.append(gambarTruk, panahArah);
         const ikon = L.divIcon({
           className: kelasDasar,
           html: bungkusPin,
-          iconSize: [36, 36],
-          iconAnchor: [18, 18],
-          tooltipAnchor: [0, -16],
+          iconSize: [52, 52],
+          iconAnchor: [26, 26],
+          tooltipAnchor: [0, -18],
         });
         const titik = L.marker(posisi, { icon: ikon, title: judul })
           .bindTooltip(buatLabel(judul), { direction: "top", className: "truck-tooltip" })
@@ -1091,9 +1100,9 @@ function PetaArmada({ data, semuaTruk, ekspeditur, truk, terpilih, pilihTruk, mo
               }
             }}
           >
-            <svg viewBox="0 0 24 24" width="15" height="15" aria-hidden="true" className="map-compass-icon">
-              <path d="M12 2.2 L16.4 12 L12 10.1 L7.6 12 Z" fill="#d93829" />
-              <path d="M12 21.8 L7.6 12 L12 13.9 L16.4 12 Z" fill="#94a3b8" />
+            <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" className="map-compass-icon">
+              <path d="M12 2 L17.2 12 L12 10 L6.8 12 Z" fill="#d93829" />
+              <path d="M12 22 L6.8 12 L12 14 L17.2 12 Z" fill="#94a3b8" />
             </svg>
             <span className="map-compass-label" aria-hidden="true">U</span>
           </button>

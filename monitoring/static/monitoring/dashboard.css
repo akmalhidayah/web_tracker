@@ -1061,27 +1061,30 @@ button { cursor: pointer; }
   position: relative;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  width: 52px;
+  height: 52px;
 }
 .pin-arah {
   position: absolute;
   inset: 0;
+  z-index: 2;
   pointer-events: none;
   transform: rotate(var(--arah-truk, 0deg));
   transition: transform 220ms ease-out;
-  filter: drop-shadow(0 0 1px #fff) drop-shadow(0 0 1.5px #fff) drop-shadow(0 1px 2px #10263655);
 }
-.pin-arah::before {
-  content: "";
+.pin-arah-ikon {
   position: absolute;
   top: 0;
   left: 50%;
-  width: 10px;
-  height: 6.5px;
   transform: translateX(-50%);
-  background: var(--vendor-ink);
-  clip-path: polygon(50% 0%, 100% 100%, 50% 78%, 0% 100%);
+  overflow: visible;
+  filter: drop-shadow(0 1px 2px #10263666);
+}
+.pin-arah-ikon path {
+  fill: var(--vendor-ink);
+  stroke: #ffffff;
+  stroke-width: 2.3;
+  stroke-linejoin: round;
 }
 .truck-pin[data-ada-arah="false"] .pin-arah,
 .pin-audit-selesai .pin-arah {
