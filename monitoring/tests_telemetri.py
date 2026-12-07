@@ -554,14 +554,14 @@ class TelemetriDanShiftTests(TestCase):
         respons = self.client.get(reverse("api_versi_aplikasi_sopir"))
         self.assertEqual(respons.status_code, 200)
         data = respons.json()
-        self.assertEqual(data["versi"], "1.0.12")
-        self.assertEqual(data["build"], 14)
+        self.assertEqual(data["versi"], "1.0.13")
+        self.assertEqual(data["build"], 15)
         if data["tersedia"]:
             self.assertTrue(data["url_unduh"].endswith(reverse("monitoring:unduh_apk")))
 
         masuk_html = self.client.get(reverse("monitoring:masuk"))
         self.assertEqual(masuk_html.status_code, 200)
-        self.assertContains(masuk_html, "Versi 1.0.12")
+        self.assertContains(masuk_html, "Versi 1.0.13")
         self.assertContains(masuk_html, "data-toggle-tema")
         self.assertContains(masuk_html, "tema.js")
 
