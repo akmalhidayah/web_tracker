@@ -147,6 +147,39 @@ class PanelAdminMixin:
             )
         return hasil
 
+    def get_form(self, request, obj=None, change=False, **kwargs):
+        kelas_form = super().get_form(request, obj=obj, change=change, **kwargs)
+        for field in kelas_form.base_fields.values():
+            widget = field.widget
+            for atribut in ("can_add_related", "can_change_related", "can_delete_related", "can_view_related"):
+                if hasattr(widget, atribut):
+                    setattr(widget, atribut, False)
+
+        class FormPanelBersih(kelas_form):
+            def __init__(self, *args, **kw):
+                kw.setdefault("label_suffix", "")
+                super().__init__(*args, **kw)
+
+        return FormPanelBersih
+
+    def _url_daftar_panel(self):
+        opts = self.opts
+        return reverse(f"{self.admin_site.name}:{opts.app_label}_{opts.model_name}_changelist")
+
+    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
+        panel_form = {
+            "ikon": self.panel_ikon,
+            "judul": self.panel_judul,
+            "deskripsi": self.panel_deskripsi,
+            "url_kembali": self._url_daftar_panel(),
+        }
+        return super().changeform_view(
+            request,
+            object_id=object_id,
+            form_url=form_url,
+            extra_context={"panel_form": panel_form, **(extra_context or {})},
+        )
+
     def changelist_view(self, request, extra_context=None):
         panel = {
             "ikon": self.panel_ikon,

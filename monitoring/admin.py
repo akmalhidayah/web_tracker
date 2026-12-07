@@ -10,6 +10,7 @@ from django.views.decorators.debug import sensitive_post_parameters
 
 from .akun_sopir import simpan_akun_dan_penugasan_sopir
 from .forms import (
+    AreaOperasiForm,
     EkspediturAdminForm,
     PengemudiForm,
     PenggunaTambahForm,
@@ -83,12 +84,12 @@ class PenggunaAdmin(KhususAdministrator, PanelAdminMixin, UserAdmin):
     form = PenggunaUbahForm
     add_form = PenggunaTambahForm
     informasi = ("Informasi pribadi", {"fields": ("first_name", "last_name", "email")})
-    akses = ("Akses dashboard", {"fields": ("peran", "ekspeditur", "is_active")})
+    akses = ("Peran & Akses Dashboard", {"fields": ("peran", "ekspeditur", "is_active")})
     fieldsets = (
-        (None, {"fields": ("username", "password")}),
+        ("Akun & Keamanan", {"fields": ("username", "password")}),
         informasi,
         akses,
-        ("Tanggal", {"fields": ("last_login", "date_joined")}),
+        ("Riwayat Akun", {"fields": ("last_login", "date_joined")}),
     )
     add_fieldsets = (*UserAdmin.add_fieldsets, informasi, akses)
     list_display = ("nama_lengkap", "username", "email", "peran", "ekspeditur", "status", "bergabung")
@@ -179,6 +180,7 @@ class GrupAdmin(KhususAdministrator, PanelAdminMixin, GroupAdmin):
     panel_tambah = "Grup"
     panel_deskripsi = "Grup mengelompokkan izin supaya mudah diberikan ke banyak akun."
     panel_cari = "Cari nama grup…"
+    fieldsets = (("Identitas & Hak Akses Grup", {"fields": ("name", "permissions")}),)
     list_display = ("name", "jumlah_izin", "jumlah_pengguna")
 
     def get_queryset(self, request):
@@ -370,12 +372,18 @@ class PengemudiAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
     panel_cari = "Cari nama, nomor HP, atau ekspeditur…"
     form = PengemudiForm
     fieldsets = (
-        (None, {"fields": ("foto_baru", "nama", "email", "ekspeditur", "aktif")}),
         (
-            "Akun aplikasi Tracker Go (opsional untuk unit GPS kendaraan)",
-            {"fields": ("nomor_hp", "pin_baru")},
+            "Profil & Identitas Pengemudi",
+            {"fields": ("foto_baru", "nama", "ekspeditur", "email", "aktif")},
         ),
-        ("Penugasan armada", {"fields": ("truk_ditugaskan",)}),
+        (
+            "Akses Aplikasi Tracker Go",
+            {
+                "fields": ("nomor_hp", "pin_baru"),
+                "description": "Opsional bila pengemudi hanya mengoperasikan armada dengan alat GPS terpasang di kendaraan.",
+            },
+        ),
+        ("Penugasan Armada", {"fields": ("truk_ditugaskan",)}),
     )
     list_display = ("profil_pengemudi", "ekspeditur_chip", "nomor_hp_tampil", "login_mobile", "status")
     list_display_links = ("profil_pengemudi",)
@@ -479,6 +487,7 @@ class AreaOperasiAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
     panel_tambah = "Area Operasi"
     panel_deskripsi = "Batas poligon muat/bongkar dan durasi diam minimum untuk perhitungan ritase."
     panel_cari = "Cari nama atau kode area…"
+    form = AreaOperasiForm
     list_display = ("nama", "kode", "jenis", "durasi_diam", "versi", "status")
     list_filter = ("jenis", "aktif")
     search_fields = ("nama", "kode")

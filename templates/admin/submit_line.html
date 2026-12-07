@@ -1,0 +1,27 @@
+{% load i18n admin_urls %}
+<div class="submit-row">
+  {% block submit-row %}
+    {% if show_save %}
+      <input type="submit" value="Simpan perubahan" class="default" name="_save">
+    {% endif %}
+    {% if show_save_and_add_another %}
+      <input type="submit" value="Simpan &amp; tambah baru" name="_addanother">
+    {% endif %}
+    {% if not is_popup and opts %}
+      {% url opts|admin_urlname:'changelist' as alamat_batal %}
+      {% if alamat_batal %}
+        <a href="{{ alamat_batal }}" class="button cancel-form-btn">Batal</a>
+      {% endif %}
+    {% endif %}
+    {% if show_close %}
+      {% url opts|admin_urlname:'changelist' as changelist_url %}
+      <a href="{% add_preserved_filters changelist_url %}" class="closelink">Tutup</a>
+    {% endif %}
+    {% if show_delete_link and original %}
+      {% url opts|admin_urlname:'delete' original.pk|admin_urlquote as delete_url %}
+      <p class="deletelink-box">
+        <a href="{% add_preserved_filters delete_url %}" class="deletelink">Hapus</a>
+      </p>
+    {% endif %}
+  {% endblock %}
+</div>

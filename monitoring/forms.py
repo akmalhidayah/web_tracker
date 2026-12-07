@@ -2,9 +2,13 @@ from base64 import b64encode
 import json
 
 from django import forms
-from django.contrib.admin.widgets import FilteredSelectMultiple
 from django.contrib.auth import get_user_model
-from django.contrib.auth.forms import AdminUserCreationForm, AuthenticationForm, UserChangeForm
+from django.contrib.auth.forms import (
+    AdminUserCreationForm,
+    AuthenticationForm,
+    ReadOnlyPasswordHashWidget,
+    UserChangeForm,
+)
 from django.db.models import Q
 from django.utils import timezone
 
@@ -12,7 +16,7 @@ from .akun import ekspeditur_akun
 from .akun_sopir import nomor_hp_login, truk_untuk_sopir
 from .foto_profil import BATAS_FOTO_PROFIL, PESAN_FOTO_PROFIL, normalisasi_foto_profil
 from .integrasi_gps import KesalahanIntegrasiGps, validasi_url_gps_eksternal
-from .models import AkunSopir, Ekspeditur, Pengemudi, Truk
+from .models import AkunSopir, AreaOperasi, Ekspeditur, Pengemudi, Truk
 
 
 class AksesPenggunaForm(forms.Form):
@@ -46,12 +50,98 @@ class AksesPenggunaForm(forms.Form):
         return data
 
 
+class WidgetSandiAdmin(ReadOnlyPasswordHashWidget):
+    template_name = "monitoring/partials/widget_sandi_admin.html"
+
+    def get_context(self, name, value, attrs):
+        context = super().get_context(name, value, attrs)
+        context["sandi_aktif"] = bool(value and not str(value).startswith("!"))
+        return context
+
+
 class PenggunaTambahForm(AksesPenggunaForm, AdminUserCreationForm):
     pass
 
 
 class PenggunaUbahForm(AksesPenggunaForm, UserChangeForm):
-    pass
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if "password" in self.fields:
+            self.fields["password"].widget = WidgetSandiAdmin()
+            self.fields["password"].help_text = ""
+
+
+def _ringkas_kapasitas_truk(nilai) -> str:
+    if nilai is None:
+        return ""
+    utuh = nilai == nilai.to_integral_value()
+    angka = f"{int(nilai)}" if utuh else f"{nilai.normalize():f}".replace(".", ",")
+    return f"{angka} ton"
+
+
+class PemilihTrukWidget(forms.CheckboxSelectMultiple):
+    template_name = "monitoring/partials/pemilih_truk.html"
+
+    def __init__(self, attrs=None):
+        super().__init__(attrs=attrs)
+        self.daftar_truk = []
+        self.ekspeditur_aktif_id = ""
+        self.kunci_ekspeditur = False
+        self.peta_ekspeditur = {}
+
+    def set_konfigurasi(self, queryset, *, ekspeditur_aktif_id="", kunci_ekspeditur=False, peta_ekspeditur=None):
+        self.ekspeditur_aktif_id = str(ekspeditur_aktif_id or "")
+        self.kunci_ekspeditur = bool(kunci_ekspeditur)
+        self.peta_ekspeditur = peta_ekspeditur or {}
+        items = []
+        for truk in queryset:
+            items.append(
+                {
+                    "id": str(truk.pk),
+                    "nomor": truk.nomor,
+                    "plat": truk.plat or "Plat belum diisi",
+                    "kapasitas": _ringkas_kapasitas_truk(truk.kapasitas),
+                    "ekspeditur_id": str(truk.ekspeditur_id),
+                    "ekspeditur_nama": truk.ekspeditur.nama_singkat,
+                    "ekspeditur_warna": truk.ekspeditur.warna,
+                    "pakai_gps": truk.pakai_gps_perangkat,
+                    "aktif": truk.aktif,
+                    "kata_cari": f"{truk.nomor} {truk.plat} {truk.ekspeditur.nama_singkat}".lower(),
+                }
+            )
+        self.daftar_truk = items
+
+    def get_context(self, name, value, attrs):
+        context = super().get_context(name, value, attrs)
+        terpilih = {str(v) for v in (value or ()) if v is not None and str(v) != ""}
+        daftar_final = []
+        jumlah_terpilih = 0
+        jumlah_tersedia = 0
+        for item in self.daftar_truk:
+            cocok_vendor = bool(
+                self.kunci_ekspeditur
+                or (self.ekspeditur_aktif_id and item["ekspeditur_id"] == self.ekspeditur_aktif_id)
+            )
+            dicentang = item["id"] in terpilih and (cocok_vendor or not self.ekspeditur_aktif_id)
+            if cocok_vendor:
+                jumlah_tersedia += 1
+            if dicentang:
+                jumlah_terpilih += 1
+            daftar_final.append({**item, "checked": dicentang, "tampil_awal": cocok_vendor})
+
+        info_vendor = self.peta_ekspeditur.get(self.ekspeditur_aktif_id, {})
+        context.update(
+            {
+                "daftar_truk": daftar_final,
+                "ekspeditur_aktif_id": self.ekspeditur_aktif_id,
+                "kunci_ekspeditur": self.kunci_ekspeditur,
+                "jumlah_terpilih_awal": jumlah_terpilih,
+                "jumlah_tersedia_awal": jumlah_tersedia,
+                "nama_ekspeditur_awal": info_vendor.get("nama", ""),
+                "warna_ekspeditur_awal": info_vendor.get("warna", "#475569"),
+            }
+        )
+        return context
 
 
 class PilihanNomorLambung(forms.ModelMultipleChoiceField):
@@ -88,10 +178,11 @@ class PengemudiForm(forms.ModelForm):
         ),
     )
     truk_ditugaskan = PilihanNomorLambung(
-        queryset=Truk.objects.filter(aktif=True, ekspeditur__aktif=True).select_related("ekspeditur"),
-        required=False, label="Truk yang ditugaskan",
-        widget=FilteredSelectMultiple("nomor lambung", is_stacked=False),
-        help_text="Pilih nomor lambung yang ditugaskan ke pengemudi ini (baik untuk aplikasi HP maupun unit GPS kendaraan).",
+        queryset=Truk.objects.filter(aktif=True, ekspeditur__aktif=True).select_related("ekspeditur").order_by("nomor"),
+        required=False,
+        label="Armada yang ditugaskan",
+        widget=PemilihTrukWidget(),
+        help_text="Klik kartu nomor lambung untuk menugaskan unit ke pengemudi ini.",
     )
 
     class Meta:
@@ -100,12 +191,39 @@ class PengemudiForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.label_suffix = ""
+        self.fields["foto_baru"].help_text = ""
         self.fields["nomor_hp"].help_text = (
             "Wajib bila memakai login PIN aplikasi HP. Opsional untuk pengemudi unit ber-GPS kendaraan."
         )
         if self.instance.pk:
             self.fields["foto_baru"].widget.foto = self.instance.foto_profil
-            self.initial.setdefault("truk_ditugaskan", truk_untuk_sopir(self.instance).values_list("pk", flat=True))
+            self.initial.setdefault("truk_ditugaskan", list(truk_untuk_sopir(self.instance).values_list("pk", flat=True)))
+
+        eksp_aktif = ""
+        if self.is_bound:
+            mentah = self.data.get(self.add_prefix("ekspeditur"))
+            if mentah and str(mentah).isdigit():
+                eksp_aktif = str(mentah)
+        if not eksp_aktif and self.instance.ekspeditur_id:
+            eksp_aktif = str(self.instance.ekspeditur_id)
+        if not eksp_aktif and self.initial.get("ekspeditur"):
+            awal_eksp = self.initial["ekspeditur"]
+            eksp_aktif = str(getattr(awal_eksp, "pk", awal_eksp))
+
+        peta_eksp = {
+            str(e.pk): {"nama": e.nama_singkat, "warna": e.warna}
+            for e in Ekspeditur.objects.only("pk", "nama_singkat", "warna")
+        }
+        if "ekspeditur" in self.fields:
+            self.fields["ekspeditur"].widget.attrs["data-peta-info-ekspeditur"] = json.dumps(peta_eksp)
+        if isinstance(self.fields["truk_ditugaskan"].widget, PemilihTrukWidget):
+            self.fields["truk_ditugaskan"].widget.set_konfigurasi(
+                self.fields["truk_ditugaskan"].queryset,
+                ekspeditur_aktif_id=eksp_aktif,
+                kunci_ekspeditur=False,
+                peta_ekspeditur=peta_eksp,
+            )
 
     def clean_email(self):
         email = (self.cleaned_data.get("email") or "").strip()
@@ -160,10 +278,10 @@ class PilihanNomorLambungVendor(forms.ModelMultipleChoiceField):
 class PengemudiVendorForm(PengemudiForm):
     truk_ditugaskan = PilihanNomorLambungVendor(
         queryset=Truk.objects.none(),
-        widget=forms.CheckboxSelectMultiple,
+        widget=PemilihTrukWidget(),
         required=False,
         label="Nomor lambung yang ditugaskan",
-        help_text="Pilih nomor lambung yang dioperasikan pengemudi ini (aplikasi Tracker Go maupun unit ber-GPS kendaraan).",
+        help_text="Klik kartu nomor lambung yang dioperasikan pengemudi ini.",
     )
 
     class Meta(PengemudiForm.Meta):
@@ -172,14 +290,26 @@ class PengemudiVendorForm(PengemudiForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        truk = Truk.objects.filter(ekspeditur_id=self.instance.ekspeditur_id).select_related("ekspeditur")
+        truk = Truk.objects.filter(ekspeditur_id=self.instance.ekspeditur_id).select_related("ekspeditur").order_by("nomor")
         if self.instance.pk:
             penugasan = self.instance.penugasan_truk.filter(berakhir__isnull=True).values("truk_id")
-            self.initial["truk_ditugaskan"] = truk.filter(pk__in=penugasan).values_list("pk", flat=True)
+            self.initial["truk_ditugaskan"] = list(truk.filter(pk__in=penugasan).values_list("pk", flat=True))
             truk = truk.filter(Q(aktif=True) | Q(pk__in=penugasan))
         else:
             truk = truk.filter(aktif=True)
         self.fields["truk_ditugaskan"].queryset = truk
+        eksp = self.instance.ekspeditur if self.instance.ekspeditur_id else None
+        peta_eksp = (
+            {str(eksp.pk): {"nama": eksp.nama_singkat, "warna": eksp.warna}}
+            if eksp is not None
+            else {}
+        )
+        self.fields["truk_ditugaskan"].widget.set_konfigurasi(
+            truk,
+            ekspeditur_aktif_id=str(self.instance.ekspeditur_id or ""),
+            kunci_ekspeditur=True,
+            peta_ekspeditur=peta_eksp,
+        )
 
 
 class TrukAdminForm(forms.ModelForm):
@@ -222,7 +352,16 @@ class TrukAdminForm(forms.ModelForm):
             mentah = self.data.get(self.add_prefix("ekspeditur"))
             if mentah and str(mentah).isdigit():
                 eksp_id = int(mentah)
-        if eksp_id:
+        if "ekspeditur" in self.fields:
+            semua_sopir = qs_sopir.filter(
+                Q(aktif=True) | Q(pk=self.instance.pengemudi_tetap_id)
+                if self.instance.pengemudi_tetap_id
+                else Q(aktif=True)
+            )
+            self.fields["pengemudi_tetap"].queryset = semua_sopir
+            peta_sopir = {str(s.pk): str(s.ekspeditur_id) for s in semua_sopir}
+            self.fields["pengemudi_tetap"].widget.attrs["data-peta-sopir-ekspeditur"] = json.dumps(peta_sopir)
+        elif eksp_id:
             saring = Q(aktif=True, ekspeditur_id=eksp_id)
             if self.instance.pengemudi_tetap_id:
                 saring |= Q(pk=self.instance.pengemudi_tetap_id)
@@ -415,6 +554,44 @@ class EkspediturAdminForm(IntegrasiGpsForm):
             "warna",
             "aktif",
             *IntegrasiGpsForm.Meta.fields,
+        )
+
+
+class PoligonJsonField(forms.JSONField):
+    def prepare_value(self, value):
+        if isinstance(value, str):
+            return value
+        if isinstance(value, (list, dict)):
+            return json.dumps(value, indent=2, ensure_ascii=False)
+        return super().prepare_value(value)
+
+
+class AreaOperasiForm(forms.ModelForm):
+    poligon = PoligonJsonField(
+        label="Poligon geofence",
+        widget=forms.Textarea(
+            attrs={
+                "rows": 7,
+                "spellcheck": "false",
+                "class": "kode-poligon-input",
+                "placeholder": "[[-4.7850, 119.6490], [-4.7850, 119.6510], ...]",
+            }
+        ),
+        help_text="Daftar pasangan koordinat [lintang, bujur] pembentuk batas poligon area.",
+    )
+
+    class Meta:
+        model = AreaOperasi
+        fields = (
+            "nama",
+            "kode",
+            "jenis",
+            "durasi_minimum_detik",
+            "aktif",
+            "lat_pin",
+            "lon_pin",
+            "versi",
+            "poligon",
         )
 
 

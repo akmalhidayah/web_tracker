@@ -1,0 +1,7 @@
+<div class="admin-password-card">
+  <span class="admin-password-badge">
+    {% include 'monitoring/partials/ikon.html' with ikon='kunci' only %}
+    {% if sandi_aktif %}Kata sandi terenkripsi aktif{% else %}Login kata sandi belum diaktifkan{% endif %}
+  </span>
+  <a class="admin-password-btn" href="../password/">Ganti kata sandi</a>
+</div>

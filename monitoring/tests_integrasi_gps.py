@@ -370,6 +370,30 @@ class IntegrasiGpsEksternalTest(TestCase):
             reverse("admin:monitoring_truk_change", args=[self.truk.pk]),
             reverse("admin:monitoring_pengemudi_changelist"),
             reverse("admin:monitoring_pengemudi_change", args=[self.sopir.pk]),
+            reverse("admin:monitoring_areaoperasi_change", args=[self.area_muat.pk]),
+            reverse("admin:auth_user_change", args=[admin_user.pk]),
+            reverse("admin:auth_group_add"),
         ):
             resp = self.client.get(url_admin)
             self.assertEqual(resp.status_code, 200, f"Gagal membuka {url_admin}")
+
+        # Pastikan di halaman Ubah Pengemudi, truk dari ekspeditur lain tersembunyi (hidden)
+        vendor_lain = Ekspeditur.objects.create(
+            kode="lain",
+            nama="PT Armada Lain",
+            nama_singkat="Armada Lain",
+        )
+        truk_lain = Truk.objects.create(nomor="LN-999", ekspeditur=vendor_lain, aktif=True)
+        resp_ubah_sopir = self.client.get(reverse("admin:monitoring_pengemudi_change", args=[self.sopir.pk]))
+        html = resp_ubah_sopir.content.decode("utf-8")
+        self.assertIn("data-pemilih-truk", html)
+        self.assertNotIn("FilteredSelectMultiple", html)
+        # Kartu milik Kalla tampil tanpa atribut hidden, sedangkan LN-999 memiliki hidden
+        self.assertRegex(
+            html,
+            rf'data-ekspeditur-id="{self.vendor.pk}"[^>]*>\s*<input[^>]*value="{self.truk.pk}"',
+        )
+        self.assertRegex(
+            html,
+            rf'data-ekspeditur-id="{vendor_lain.pk}"[^>]*hidden>\s*<input[^>]*value="{truk_lain.pk}"',
+        )

@@ -140,34 +140,326 @@ body.login #container {
 .tonasa-admin #result_list thead th a { color: var(--ink); }
 .tonasa-admin #result_list tbody tr:hover { background: var(--surface-subtle, #fafbfd); }
 
-.tonasa-admin fieldset.module { overflow: hidden; }
-.tonasa-admin fieldset.module .form-row { padding: 15px 16px; }
-.tonasa-admin fieldset.module .form-row[hidden] { display: none !important; }
-.tonasa-admin fieldset.module .form-row:last-child,
-.tonasa-admin fieldset.module .form-row:not([hidden]):not(:has(~ .form-row:not([hidden]))) { border-bottom: 0; }
-.tonasa-admin .aligned label { color: var(--ink); font-size: .875rem; }
-.tonasa-admin .aligned input:not([type="checkbox"], [type="radio"]),
-.tonasa-admin .aligned select, .tonasa-admin .aligned textarea {
-  min-height: 36px;
-  border-radius: 8px;
+/* ===== Formulir Modern SaaS untuk Seluruh Menu Data Master Admin ===== */
+.tonasa-admin.change-form #content-main {
+  max-width: 960px;
+}
+.tonasa-admin .errornote {
+  margin: 0 0 16px;
+  padding: 12px 16px;
+  border: 1px solid #f5c2c7;
+  border-radius: 12px;
+  background: #fdecea;
+  color: #b42318;
+  font-size: .85rem;
+  font-weight: 600;
+}
+.tonasa-admin fieldset.module {
+  margin: 0 0 18px;
+  overflow: hidden;
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--paper);
+  box-shadow: 0 2px 8px #0f172a08;
+}
+.tonasa-admin fieldset.module > h2,
+.tonasa-admin fieldset .fieldset-heading {
+  padding: 14px 22px;
+  color: var(--ink);
+  background: var(--surface-subtle, #f8fafc);
+  border: 0;
+  border-bottom: 1px solid var(--line);
+  font-size: .94rem;
+  font-weight: 700;
+  letter-spacing: -.01em;
+}
+.tonasa-admin fieldset.module > .description {
+  margin: 0;
+  padding: 12px 22px 0;
+  color: var(--muted);
+  font-size: .81rem;
+  line-height: 1.45;
+}
+.tonasa-admin .fieldset-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px 20px;
+  padding: 20px 22px;
+}
+.tonasa-admin fieldset.module .form-row {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0 !important;
+}
+.tonasa-admin fieldset.module .form-row[hidden],
+.tonasa-admin fieldset.module .form-row.hidden {
+  display: none !important;
+}
+.tonasa-admin .fieldset-grid > .form-row:only-child,
+.tonasa-admin fieldset.module .form-row:is(
+  .field-foto_baru,
+  .field-truk_ditugaskan,
+  .field-gps_api_url,
+  .field-token_api_baru,
+  .field-token_webhook_baru,
+  .field-gps_api_aktif,
+  .field-aktif,
+  .field-is_active,
+  .field-poligon,
+  .field-permissions,
+  .field-groups,
+  .field-password
+) {
+  grid-column: 1 / -1;
+}
+.tonasa-admin .aligned .form-field-wrap {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.tonasa-admin .aligned .flex-container:not(.checkbox-row) {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 6px;
+}
+.tonasa-admin .aligned label {
+  float: none !important;
+  width: auto !important;
+  padding: 0 !important;
+  margin: 0;
+  color: var(--ink);
+  font-size: .82rem;
+  font-weight: 650;
+  line-height: 1.35;
+}
+.tonasa-admin .aligned label.required::after {
+  content: " *";
+  color: #dc2626;
+  font-weight: 700;
+}
+.tonasa-admin .aligned input:not([type="checkbox"], [type="radio"], [type="file"], [type="submit"], [type="button"]),
+.tonasa-admin .aligned select:not([multiple]),
+.tonasa-admin .aligned textarea {
+  box-sizing: border-box;
+  width: 100% !important;
   max-width: 100%;
+  min-height: 41px;
+  padding: 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-subtle, #f8fafc);
+  color: var(--ink);
+  font-size: .875rem;
+  transition: border-color .15s ease, background .15s ease, box-shadow .15s ease;
 }
-.tonasa-admin .aligned :is(.vTextField, .vURLField, input[type="text"], input[type="url"], input[type="email"], input[type="password"]) {
-  width: min(100%, 420px);
-  padding-inline: 10px;
+.tonasa-admin .aligned input:not([type="checkbox"], [type="radio"], [type="file"], [type="submit"], [type="button"]):hover,
+.tonasa-admin .aligned select:not([multiple]):hover,
+.tonasa-admin .aligned textarea:hover {
+  border-color: #cbd5e1;
 }
-.tonasa-admin .aligned select:not([multiple]) { min-width: min(100%, 260px); }
-.tonasa-admin .aligned select[multiple] { padding: 0; }
+.tonasa-admin .aligned input:not([type="checkbox"], [type="radio"], [type="file"], [type="submit"], [type="button"]):focus,
+.tonasa-admin .aligned select:not([multiple]):focus,
+.tonasa-admin .aligned textarea:focus {
+  outline: none;
+  border-color: var(--chrome);
+  background: var(--paper);
+  box-shadow: 0 0 0 3px var(--chrome-tint);
+}
+.tonasa-admin .aligned textarea.kode-poligon-input {
+  min-height: 150px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: .81rem;
+  line-height: 1.5;
+}
+.tonasa-admin .aligned select[multiple] {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 200px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-subtle, #f8fafc);
+  color: var(--ink);
+}
+.tonasa-admin .aligned .related-widget-wrapper {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.tonasa-admin .aligned .checkbox-row {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-subtle, #f8fafc);
+}
+.tonasa-admin .aligned .checkbox-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  margin: 0;
+  accent-color: var(--chrome);
+  cursor: pointer;
+}
+.tonasa-admin .aligned .checkbox-row label.vCheckboxLabel {
+  display: inline;
+  padding: 0 !important;
+  cursor: pointer;
+}
+.tonasa-admin .aligned .readonly {
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-subtle, #f8fafc);
+  color: var(--ink);
+  font-size: .86rem;
+}
+.tonasa-admin .aligned div.help,
+.tonasa-admin .aligned .form-row div.help {
+  margin: 2px 0 0 !important;
+  padding: 0 !important;
+  color: var(--muted);
+  font-size: .76rem;
+  line-height: 1.45;
+}
+.tonasa-admin .aligned ul.errorlist {
+  margin: 0 0 4px !important;
+  padding: 0 !important;
+  list-style: none;
+  color: #dc2626;
+  font-size: .78rem;
+  font-weight: 600;
+}
+.tonasa-admin .aligned p.datetime {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 0 !important;
+  padding: 0 !important;
+  color: var(--muted);
+  font-size: .78rem;
+}
+.tonasa-admin .aligned p.datetime input {
+  width: auto !important;
+  flex: 1 1 130px;
+}
+.tonasa-admin .aligned p.datetime br,
+.tonasa-admin .aligned .timezonewarning {
+  display: none;
+}
+.admin-password-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  border: 1px solid var(--line);
+  border-radius: 11px;
+  background: var(--surface-subtle, #f8fafc);
+}
+.admin-password-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--ink);
+  font-size: .84rem;
+  font-weight: 600;
+}
+.admin-password-badge svg { width: 16px; height: 16px; color: var(--chrome); }
+.admin-password-btn {
+  display: inline-flex;
+  align-items: center;
+  min-height: 34px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--paper);
+  color: var(--chrome-strong) !important;
+  font-size: .8rem;
+  font-weight: 650;
+  text-decoration: none;
+}
+.admin-password-btn:hover { background: var(--chrome-light); border-color: var(--chrome-tint); }
 .tonasa-admin .submit-row {
+  display: flex;
+  align-items: center;
   justify-content: flex-start;
   flex-wrap: wrap;
-  padding: 13px;
-  border-radius: 13px;
+  gap: 10px;
+  padding: 14px 18px;
+  border: 1px solid var(--line);
+  border-radius: 16px;
   background: var(--paper);
+  box-shadow: 0 2px 8px #0f172a08;
 }
-.tonasa-admin .submit-row :is(input, a) { margin: 0; border-radius: 8px; }
+.tonasa-admin .submit-row :is(input, a) { margin: 0; border-radius: 10px; cursor: pointer; }
 .tonasa-admin input[type="submit"].default { color: var(--ink); }
 .tonasa-admin a.deletelink { color: white; }
+
+/* Modernisasi dual-selector (misal Hak Akses pada Grup & Izin) agar bebas warna cokelat bawaan */
+.tonasa-admin .selector {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  width: 100% !important;
+  float: none !important;
+}
+.tonasa-admin :is(.selector-available, .selector-chosen) {
+  flex: 1 1 280px;
+  width: auto !important;
+  float: none !important;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--paper);
+}
+.tonasa-admin :is(.selector-available, .selector-chosen) h2 {
+  margin: 0;
+  padding: 11px 14px !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--line) !important;
+  background: var(--surface-subtle, #f8fafc) !important;
+  color: var(--ink) !important;
+  font-size: .83rem !important;
+  font-weight: 700 !important;
+  text-align: left;
+}
+.tonasa-admin .selector .selector-filter {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px !important;
+  border: 0 !important;
+  border-bottom: 1px solid var(--line) !important;
+  background: var(--paper) !important;
+}
+.tonasa-admin .selector .selector-filter label { display: none; }
+.tonasa-admin .selector select {
+  width: 100% !important;
+  height: 230px !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background: var(--paper) !important;
+}
+.tonasa-admin .selector ul.selector-chooser {
+  align-self: center;
+  margin: 0;
+  padding: 4px;
+  border-radius: 99px;
+  background: var(--surface-subtle, #f1f5f9);
+}
+.tonasa-admin :is(a.selector-chooseall, a.selector-clearall) {
+  margin: 8px auto 10px;
+  color: var(--chrome-strong) !important;
+  font-size: .78rem;
+  font-weight: 650;
+}
 
 /* ===== Panel pengelolaan: Ekspeditur, Truk, Pengemudi, User Panel ===== */
 .tonasa-admin .panel-hero {
@@ -387,7 +679,14 @@ body.login #container {
 :root[data-tema="gelap"] .tonasa-admin .aksi-hapus:hover { background: #7f1d1d99; }
 :root[data-tema="gelap"] .pil-aktif { color: #6ee7b7; background: #0a3626; }
 :root[data-tema="gelap"] .pil-nonaktif { color: var(--muted); background: #232e42; }
+:root[data-tema="gelap"] .tonasa-admin .errornote { background: #3b1518; border-color: #6b252a; color: #fecaca; }
+:root[data-tema="gelap"] .tonasa-admin .aligned input:not([type="checkbox"], [type="radio"], [type="file"], [type="submit"], [type="button"]):hover,
+:root[data-tema="gelap"] .tonasa-admin .aligned select:not([multiple]):hover,
+:root[data-tema="gelap"] .tonasa-admin .aligned textarea:hover {
+  border-color: #3b4c6b;
+}
 @media (width <= 767px) {
+  .tonasa-admin .fieldset-grid { grid-template-columns: minmax(0, 1fr); padding: 16px; }
   .tonasa-admin .aligned .form-row > div { width: 100%; }
   .panel-tambah { margin-left: 0; }
   .tonasa-admin .panel-bar #toolbar { width: 100%; margin-left: 0; }

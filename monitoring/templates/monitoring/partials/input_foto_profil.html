@@ -1,13 +1,24 @@
-<div class="driver-photo-field">
-  <label class="driver-photo-picker" for="{{ widget.attrs.id }}" title="Pilih foto profil" aria-hidden="true">
-    <span class="driver-photo-preview">
+<div class="driver-photo-field" data-input-foto-profil>
+  <label class="driver-photo-picker" for="{{ widget.attrs.id }}" title="Pilih foto profil">
+    <span class="driver-photo-preview" data-pratinjau-foto>
       {% if foto_base64 %}
-        <img src="data:image/jpeg;base64,{{ foto_base64 }}" alt="" width="64" height="64">
+        <img src="data:image/jpeg;base64,{{ foto_base64 }}" alt="" width="68" height="68">
       {% else %}
         {% include 'monitoring/partials/ikon.html' with ikon='orang' only %}
       {% endif %}
     </span>
-    <span class="driver-photo-edit">{% include 'monitoring/partials/ikon.html' with ikon='ubah' only %}</span>
+    <span class="driver-photo-edit" aria-hidden="true">{% include 'monitoring/partials/ikon.html' with ikon='ubah' only %}</span>
   </label>
+  <div class="driver-photo-info">
+    <div class="driver-photo-actions">
+      <label class="driver-photo-btn" for="{{ widget.attrs.id }}">
+        {% include 'monitoring/partials/ikon.html' with ikon='ubah' only %} Pilih foto
+      </label>
+      <span class="driver-photo-filename" data-nama-berkas-foto>
+        {% if foto_base64 %}Foto tersimpan{% else %}Belum ada foto dipilih{% endif %}
+      </span>
+    </div>
+    <small class="driver-photo-hint">Format JPEG, PNG, atau WebP (maks. 1 MB).</small>
+  </div>
   {% include 'django/forms/widgets/input.html' %}
 </div>

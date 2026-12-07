@@ -1,0 +1,76 @@
+<div class="truk-picker"
+     data-pemilih-truk
+     data-ekspeditur-terkunci="{{ kunci_ekspeditur|yesno:'1,0' }}"
+     data-ekspeditur-awal="{{ ekspeditur_aktif_id }}">
+  <div class="truk-picker-toolbar">
+    <div class="truk-picker-summary">
+      <span class="truk-picker-count{% if jumlah_terpilih_awal %} has-selection{% endif %}" data-hitung-truk>
+        {% if jumlah_terpilih_awal %}{{ jumlah_terpilih_awal }} unit dipilih{% else %}Belum ada unit dipilih{% endif %}
+      </span>
+      <span class="chip-warna truk-picker-vendor" data-chip-vendor-truk {% if not nama_ekspeditur_awal %}hidden{% endif %}>
+        <i data-dot-vendor-truk style="background:{{ warna_ekspeditur_awal|default:'#475569' }}"></i>
+        <span data-nama-vendor-truk>{{ nama_ekspeditur_awal }}</span>
+      </span>
+    </div>
+
+    <div class="truk-picker-controls" data-kontrol-truk {% if not ekspeditur_aktif_id or not daftar_truk %}hidden{% endif %}>
+      <div class="truk-picker-search">
+        {% include 'monitoring/partials/ikon.html' with ikon='cari' only %}
+        <input type="search"
+               data-cari-truk-picker
+               placeholder="Cari nomor lambung atau plat…"
+               aria-label="Cari nomor lambung atau nomor polisi"
+               autocomplete="off">
+      </div>
+      <div class="truk-picker-actions">
+        <button type="button" class="truk-picker-btn" data-pilih-semua-truk>Pilih semua</button>
+        <button type="button" class="truk-picker-btn" data-reset-truk>Kosongkan</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="truk-picker-empty" data-pesan-pilih-ekspeditur {% if ekspeditur_aktif_id %}hidden{% endif %}>
+    <span class="truk-picker-empty-icon">{% include 'monitoring/partials/ikon.html' with ikon='vendor' only %}</span>
+    <strong>Pilih Ekspeditur terlebih dahulu</strong>
+    <p>Daftar nomor lambung akan otomatis menyesuaikan armada milik ekspeditur yang Anda pilih di atas.</p>
+  </div>
+
+  <div class="truk-picker-empty" data-pesan-truk-kosong {% if not ekspeditur_aktif_id or jumlah_tersedia_awal > 0 %}hidden{% endif %}>
+    <span class="truk-picker-empty-icon">{% include 'monitoring/partials/ikon.html' with ikon='truk' only %}</span>
+    <strong>Tidak ada nomor lambung yang tampil</strong>
+    <p>Belum ada armada aktif untuk ekspeditur ini atau tidak ada yang cocok dengan kata pencarian.</p>
+  </div>
+
+  <div class="truk-picker-grid" data-grid-truk {% if not ekspeditur_aktif_id or jumlah_tersedia_awal == 0 %}hidden{% endif %}>
+    {% for item in daftar_truk %}
+      <label class="truk-picker-card{% if item.checked %} is-selected{% endif %}{% if not item.aktif %} is-inactive{% endif %}"
+             data-kartu-truk
+             data-ekspeditur-id="{{ item.ekspeditur_id }}"
+             data-ekspeditur-nama="{{ item.ekspeditur_nama }}"
+             data-ekspeditur-warna="{{ item.ekspeditur_warna }}"
+             data-kata-cari="{{ item.kata_cari }}"
+             {% if not item.tampil_awal %}hidden{% endif %}>
+        <input type="checkbox"
+               name="{{ widget.name }}"
+               value="{{ item.id }}"
+               {% if item.checked %}checked{% endif %}>
+        <span class="truk-picker-icon" aria-hidden="true">
+          {% include 'monitoring/partials/ikon.html' with ikon='truk' only %}
+        </span>
+        <span class="truk-picker-meta">
+          <strong class="truk-picker-code">
+            {{ item.nomor }}
+            {% if not item.aktif %}<small class="truk-picker-off">Nonaktif</small>{% endif %}
+          </strong>
+          <small class="truk-picker-sub">
+            {{ item.plat }}{% if item.kapasitas %} · {{ item.kapasitas }}{% endif %}
+          </small>
+          {% if item.pakai_gps %}
+            <span class="truk-picker-gps-tag">GPS Kendaraan</span>
+          {% endif %}
+        </span>
+        <span class="truk-picker-check" aria-hidden="true"></span>
+      </label>
+    {% endfor %}
+  </div>
+</div>

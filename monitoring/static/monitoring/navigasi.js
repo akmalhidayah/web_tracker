@@ -79,6 +79,176 @@
     pilihEkspeditur?.addEventListener('change', segarkanFormGps);
   }
 
+  // Filter dinamis Peran -> Ekspeditur pada User Panel
+  const pilihPeranUser = document.querySelector('select[name="peran"]');
+  if (pilihPeranUser) {
+    const formUser = pilihPeranUser.closest('form') || document;
+    const barisEkspUser = formUser.querySelector('[name="ekspeditur"]')?.closest('.form-row, .profile-field');
+    const segarkanPeran = () => {
+      if (barisEkspUser) barisEkspUser.hidden = pilihPeranUser.value === 'admin';
+    };
+    segarkanPeran();
+    pilihPeranUser.addEventListener('change', segarkanPeran);
+  }
+
+  // Filter dinamis Ekspeditur -> Pengemudi utama pada form Truk
+  const pilihSopirTetap = document.querySelector('select[name="pengemudi_tetap"][data-peta-sopir-ekspeditur]');
+  if (pilihSopirTetap) {
+    const formTruk = pilihSopirTetap.closest('form') || document;
+    const pilihEkspTruk = formTruk.querySelector('select[name="ekspeditur"]');
+    let petaSopir = {};
+    try {
+      petaSopir = JSON.parse(pilihSopirTetap.dataset.petaSopirEkspeditur || '{}') || {};
+    } catch {
+      petaSopir = {};
+    }
+    if (pilihEkspTruk) {
+      const saringOpsiSopir = () => {
+        const ekspId = pilihEkspTruk.value || '';
+        for (const opt of pilihSopirTetap.options) {
+          if (!opt.value) {
+            opt.hidden = false;
+            opt.disabled = false;
+            continue;
+          }
+          const cocok = Boolean(ekspId && petaSopir[opt.value] === ekspId);
+          opt.hidden = !cocok;
+          opt.disabled = !cocok;
+          if (!cocok && opt.selected) pilihSopirTetap.value = '';
+        }
+      };
+      saringOpsiSopir();
+      pilihEkspTruk.addEventListener('change', saringOpsiSopir);
+    }
+  }
+
+  // Pemilih nomor lambung modern yang tersaring otomatis per Ekspeditur
+  document.querySelectorAll('[data-pemilih-truk]').forEach((picker) => {
+    const formInduk = picker.closest('form') || document;
+    const pilihEksp = formInduk.querySelector('select[name="ekspeditur"]');
+    const terkunci = picker.dataset.ekspediturTerkunci === '1';
+    const daftarKartu = Array.from(picker.querySelectorAll('[data-kartu-truk]'));
+    const labelHitung = picker.querySelector('[data-hitung-truk]');
+    const chipVendor = picker.querySelector('[data-chip-vendor-truk]');
+    const dotVendor = picker.querySelector('[data-dot-vendor-truk]');
+    const namaVendor = picker.querySelector('[data-nama-vendor-truk]');
+    const kontrol = picker.querySelector('[data-kontrol-truk]');
+    const inputCari = picker.querySelector('[data-cari-truk-picker]');
+    const pesanPilihEksp = picker.querySelector('[data-pesan-pilih-ekspeditur]');
+    const pesanKosong = picker.querySelector('[data-pesan-truk-kosong]');
+    const grid = picker.querySelector('[data-grid-truk]');
+    const btnPilihSemua = picker.querySelector('[data-pilih-semua-truk]');
+    const btnReset = picker.querySelector('[data-reset-truk]');
+
+    let petaInfoEksp = {};
+    try {
+      petaInfoEksp = JSON.parse(pilihEksp?.dataset.petaInfoEkspeditur || '{}') || {};
+    } catch {
+      petaInfoEksp = {};
+    }
+
+    const segarkanPicker = (hapusLuarVendor = false) => {
+      const ekspId = terkunci ? (picker.dataset.ekspediturAwal || '') : (pilihEksp?.value || '');
+      const kata = (inputCari?.value || '').trim().toLowerCase();
+      let jmlMilikVendor = 0;
+      let jmlTampil = 0;
+      let jmlTerpilih = 0;
+      let contohNama = '';
+      let contohWarna = '';
+
+      for (const kartu of daftarKartu) {
+        const cb = kartu.querySelector('input[type="checkbox"]');
+        const cocokVendor = terkunci || (ekspId !== '' && kartu.dataset.ekspediturId === ekspId);
+        if (!cocokVendor && hapusLuarVendor && cb) {
+          cb.checked = false;
+        }
+        if (cocokVendor) {
+          jmlMilikVendor += 1;
+          if (!contohNama) {
+            contohNama = kartu.dataset.ekspediturNama || '';
+            contohWarna = kartu.dataset.ekspediturWarna || '';
+          }
+        }
+        const cocokCari = !kata || (kartu.dataset.kataCari || '').includes(kata);
+        const tampil = cocokVendor && cocokCari;
+        kartu.hidden = !tampil;
+        if (tampil) jmlTampil += 1;
+        const aktifCentang = Boolean(cb?.checked && cocokVendor);
+        kartu.classList.toggle('is-selected', aktifCentang);
+        if (aktifCentang) jmlTerpilih += 1;
+      }
+
+      if (labelHitung) {
+        labelHitung.textContent = jmlTerpilih > 0 ? `${jmlTerpilih} unit dipilih` : 'Belum ada unit dipilih';
+        labelHitung.classList.toggle('has-selection', jmlTerpilih > 0);
+      }
+
+      const infoVendor = (ekspId && petaInfoEksp[ekspId]) || (contohNama ? { nama: contohNama, warna: contohWarna } : null);
+      if (chipVendor) {
+        chipVendor.hidden = !infoVendor;
+        if (infoVendor) {
+          if (namaVendor) namaVendor.textContent = infoVendor.nama;
+          if (dotVendor) dotVendor.style.background = infoVendor.warna || '#475569';
+        }
+      }
+
+      const sudahPilihVendor = terkunci || ekspId !== '';
+      if (pesanPilihEksp) pesanPilihEksp.hidden = sudahPilihVendor;
+      if (kontrol) kontrol.hidden = !sudahPilihVendor || jmlMilikVendor === 0;
+      if (grid) grid.hidden = !sudahPilihVendor || jmlTampil === 0;
+      if (pesanKosong) pesanKosong.hidden = !sudahPilihVendor || jmlTampil > 0;
+    };
+
+    picker.addEventListener('change', (ev) => {
+      if (ev.target.matches('input[type="checkbox"]')) segarkanPicker(false);
+    });
+    inputCari?.addEventListener('input', () => segarkanPicker(false));
+    pilihEksp?.addEventListener('change', () => {
+      if (inputCari) inputCari.value = '';
+      segarkanPicker(true);
+    });
+    btnPilihSemua?.addEventListener('click', () => {
+      for (const kartu of daftarKartu) {
+        if (!kartu.hidden) {
+          const cb = kartu.querySelector('input[type="checkbox"]');
+          if (cb) cb.checked = true;
+        }
+      }
+      segarkanPicker(false);
+    });
+    btnReset?.addEventListener('click', () => {
+      for (const kartu of daftarKartu) {
+        const cb = kartu.querySelector('input[type="checkbox"]');
+        if (cb) cb.checked = false;
+      }
+      segarkanPicker(false);
+    });
+
+    segarkanPicker(false);
+  });
+
+  // Pratinjau instan unggah foto profil pengemudi
+  document.querySelectorAll('[data-input-foto-profil]').forEach((wadah) => {
+    const inputBerkas = wadah.querySelector('input[type="file"]');
+    const pratinjau = wadah.querySelector('[data-pratinjau-foto]');
+    const labelNama = wadah.querySelector('[data-nama-berkas-foto]');
+    if (!inputBerkas) return;
+    inputBerkas.addEventListener('change', () => {
+      const berkas = inputBerkas.files?.[0];
+      if (!berkas) return;
+      if (labelNama) labelNama.textContent = berkas.name;
+      if (pratinjau && berkas.type.startsWith('image/')) {
+        const img = document.createElement('img');
+        img.src = URL.createObjectURL(berkas);
+        img.alt = '';
+        img.width = 68;
+        img.height = 68;
+        img.addEventListener('load', () => URL.revokeObjectURL(img.src), { once: true });
+        pratinjau.replaceChildren(img);
+      }
+    });
+  });
+
   const tombol = document.querySelector('.sidebar-toggle');
   const sidebar = document.getElementById('sidebar-utama');
   if (!tombol || !sidebar) return;

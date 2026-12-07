@@ -12,6 +12,13 @@
       <a class="panel-tombol panel-tombol-utama panel-tambah" href="{{ alamat_tambah }}{% if is_popup %}?_popup=1{% endif %}">
         {% include 'monitoring/partials/ikon.html' with ikon='tambah' only %}Tambah {{ panel.tambah|default:opts.verbose_name }}
       </a>
+    {% elif not cl and not is_popup and opts %}
+      {% url opts|admin_urlname:'changelist' as alamat_kembali %}
+      {% if alamat_kembali %}
+        <a class="panel-tombol panel-tambah" href="{{ alamat_kembali }}">
+          {% include 'monitoring/partials/ikon.html' with ikon='chevron_kiri' only %}Kembali ke daftar
+        </a>
+      {% endif %}
     {% endif %}
   </div>
   {% if cl and user.is_superuser and opts.app_label == 'auth' %}
