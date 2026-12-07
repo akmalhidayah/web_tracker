@@ -561,7 +561,10 @@ class TelemetriDanShiftTests(TestCase):
 
         masuk_html = self.client.get(reverse("monitoring:masuk"))
         self.assertEqual(masuk_html.status_code, 200)
-        self.assertContains(masuk_html, "Versi 1.0.13")
+        self.assertNotContains(masuk_html, "Ketuk untuk mengunduh APK resmi")
+        self.assertNotContains(masuk_html, "Unduh APK Sopir")
+        if data["tersedia"]:
+            self.assertContains(masuk_html, "Versi 1.0.13")
         self.assertContains(masuk_html, "data-toggle-tema")
         self.assertContains(masuk_html, "tema.js")
 

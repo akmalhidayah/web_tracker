@@ -51,33 +51,6 @@
           <img src="{% static 'monitoring/logo_semen_tonasa.png' %}" width="30" height="30" alt="Semen Tonasa">
         </div>
       </div>
-
-      <div class="login-scene-bottom">
-        {% if apk_tersedia %}
-          <button
-            type="button"
-            class="login-apk-card"
-            data-buka-apk
-            aria-haspopup="dialog"
-            aria-controls="dialog-unduh-apk"
-          >
-            <span class="login-apk-card-icon" aria-hidden="true">
-              {% include 'monitoring/partials/ikon.html' with ikon='unduh' only %}
-            </span>
-            <span class="login-apk-card-text">
-              <strong>Aplikasi Sopir Android · v{{ apk_versi }}</strong>
-              <small>Ketuk untuk mengunduh APK resmi{% if apk_ukuran %} ({{ apk_ukuran }}){% endif %}</small>
-            </span>
-          </button>
-        {% else %}
-          <div class="login-apk-card is-static">
-            <span class="login-apk-card-text">
-              <strong>Sistem Pemantauan Armada Clinker</strong>
-              <small>Versi rilis v{{ apk_versi }} · PT Semen Tonasa</small>
-            </span>
-          </div>
-        {% endif %}
-      </div>
     </div>
     <section class="login-panel" aria-labelledby="judul-masuk">
       <button
@@ -129,14 +102,6 @@
             {% include 'monitoring/partials/tombol_google.html' with label='Masuk dengan Google' only %}
           </form>
         {% endif %}
-        <footer class="login-version-footer">
-          <span class="login-version-pill">Versi {{ apk_versi }}</span>
-          {% if apk_tersedia %}
-            <button type="button" class="login-apk-inline" data-buka-apk>
-              Unduh APK Sopir
-            </button>
-          {% endif %}
-        </footer>
       </div>
     </section>
   </main>
