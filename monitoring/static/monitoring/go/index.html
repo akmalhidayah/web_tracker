@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <base href="/go/">
+
+  <meta charset="UTF-8">
+  <meta content="IE=Edge" http-equiv="X-UA-Compatible">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+  <meta name="description" content="Tracker Go – Aplikasi Sopir Armada PT Semen Tonasa">
+  <meta name="theme-color" content="#14100E">
+
+  <!-- iOS Home Screen Web App (PWA) -->
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Tracker Go">
+  <meta name="format-detection" content="telephone=no">
+  <link rel="apple-touch-icon" sizes="180x180" href="icons/apple-touch-icon.png?v=go-14">
+
+  <!-- Favicon & Manifest -->
+  <link rel="icon" type="image/png" sizes="32x32" href="favicon.png?v=go-14">
+  <title>Tracker Go</title>
+  <link rel="manifest" href="manifest.json?v=go-14">
+
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background-color: #14100E;
+      overscroll-behavior: none;
+      -webkit-tap-highlight-color: transparent;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    }
+    #go-splash {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      background: radial-gradient(circle at 50% 38%, #2C1A0E 0%, #14100E 70%);
+      color: #FFFFFF;
+      transition: opacity 0.28s ease-out;
+    }
+    #go-splash.selesai {
+      opacity: 0;
+      pointer-events: none;
+    }
+    .go-splash-icon {
+      width: 78px;
+      height: 78px;
+      border-radius: 20px;
+      overflow: hidden;
+      margin-bottom: 18px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+    }
+    .go-splash-icon img {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+    .go-splash-title {
+      font-size: 21px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      margin: 0 0 6px;
+    }
+    .go-splash-sub {
+      font-size: 13px;
+      color: rgba(255, 255, 255, 0.68);
+      margin: 0 0 22px;
+    }
+    .go-spinner {
+      width: 26px;
+      height: 26px;
+      border-radius: 50%;
+      border: 2.6px solid rgba(255, 255, 255, 0.18);
+      border-top-color: #F57C00;
+      animation: go-spin 0.75s linear infinite;
+    }
+    @keyframes go-spin {
+      to { transform: rotate(360deg); }
+    }
+  </style>
+</head>
+<body>
+  <div id="go-splash" aria-label="Memuat Tracker Go">
+    <div class="go-splash-icon">
+      <img src="icons/apple-touch-icon.png?v=go-14" alt="">
+    </div>
+    <p class="go-splash-title">Tracker Go</p>
+    <p class="go-splash-sub">Menyiapkan aplikasi sopir…</p>
+    <div class="go-spinner"></div>
+  </div>
+
+  <script>
+    window.addEventListener('flutter-first-frame', function () {
+      var el = document.getElementById('go-splash');
+      if (!el) return;
+      el.classList.add('selesai');
+      setTimeout(function () {
+        if (el.parentNode) el.parentNode.removeChild(el);
+      }, 320);
+    });
+  </script>
+  <script src="flutter_bootstrap.js" async></script>
+</body>
+</html>

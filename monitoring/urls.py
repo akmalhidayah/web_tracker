@@ -1,7 +1,15 @@
 from django.contrib.auth.views import LogoutView
-from django.urls import path
+from django.shortcuts import redirect
+from django.urls import path, re_path
 
-from .views_google import MasukTracker, callback_google, mulai_google, unduh_apk
+from .views_google import (
+    MasukTracker,
+    aplikasi_sopir_pwa,
+    callback_google,
+    mulai_google,
+    mulai_google_sopir,
+    unduh_apk,
+)
 from .views import (
     GantiSandi,
     buat_laporan,
@@ -27,7 +35,10 @@ app_name = "monitoring"
 urlpatterns = [
     path("masuk/", MasukTracker.as_view(), name="masuk"),
     path("unduh/", unduh_apk, name="unduh_apk"),
+    path("go", lambda _req: redirect("/go/", permanent=True)),
+    re_path(r"^go/(?P<berkas>.*)$", aplikasi_sopir_pwa, name="aplikasi_sopir_pwa"),
     path("auth/google/masuk/", mulai_google, name="masuk_google"),
+    path("auth/google/sopir/", mulai_google_sopir, name="masuk_google_sopir"),
     path("auth/google/hubungkan/", mulai_google, {"hubungkan": True}, name="hubungkan_google"),
     path("auth/google/callback/", callback_google, name="callback_google"),
     path("keluar/", LogoutView.as_view(), name="keluar"),

@@ -151,11 +151,17 @@
             </svg>
             <span>Unduh Aplikasi Android{% if apk_ukuran %} ({{ apk_ukuran }}){% endif %}</span>
           </a>
-          <button type="button" class="button apk-copy-btn" data-salin-link="{% url 'monitoring:unduh_apk' %}">
+          <a href="/go/" class="button apk-copy-btn">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="6" y="2" width="12" height="20" rx="2.5"/><path d="M11 18h2"/>
+            </svg>
+            <span>Buka Versi iPhone / Web (Tracker Go)</span>
+          </a>
+          <button type="button" class="button apk-copy-btn" data-salin-link="/go/">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
             </svg>
-            <span>Salin Link untuk Dibagikan ke Sopir</span>
+            <span>Salin Link Aplikasi iPhone (/go/)</span>
           </button>
         </div>
       </div>

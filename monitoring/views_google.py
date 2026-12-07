@@ -1,3 +1,4 @@
+import mimetypes
 from base64 import urlsafe_b64encode
 from hashlib import sha256
 from pathlib import Path
@@ -12,7 +13,7 @@ from django.contrib.auth.views import LoginView
 from django.contrib.staticfiles import finders
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.http import Http404
+from django.http import FileResponse, Http404
 from django.shortcuts import redirect, resolve_url
 from django.utils.crypto import constant_time_compare
 from django.utils.formats import number_format
@@ -35,10 +36,13 @@ from .templatetags.aset import aset_versi
 
 
 KUNCI_ALUR_GOOGLE = "alur_google"
+KUNCI_TIKET_SOPIR_PWA = "tiket_google_sopir_pwa"
 MASA_ALUR_GOOGLE = 600
+MASA_TIKET_SOPIR_PWA = 90
 ASET_APK_SOPIR = "monitoring/unduhan/Tracker-Clinker-Tonasa.apk"
-VERSI_APK_TERBARU = "1.0.13"
-BUILD_APK_TERBARU = 15
+DIREKTORI_PWA_SOPIR = "monitoring/go"
+VERSI_APK_TERBARU = "1.0.14"
+BUILD_APK_TERBARU = 16
 
 
 def info_apk_sopir():
@@ -68,6 +72,92 @@ def unduh_apk(_request):
     if not info_apk_sopir()["apk_tersedia"]:
         raise Http404("File APK belum tersedia.")
     return redirect(aset_versi(ASET_APK_SOPIR))
+
+
+def _cari_berkas_pwa(relatif: str) -> Path | None:
+    bersih = relatif.strip("/")
+    target = f"{DIREKTORI_PWA_SOPIR}/{bersih}" if bersih else f"{DIREKTORI_PWA_SOPIR}/index.html"
+    ditemukan = finders.find(target)
+    if ditemukan:
+        jalur = Path(ditemukan).resolve()
+        akar = Path(finders.find(f"{DIREKTORI_PWA_SOPIR}/index.html") or "").resolve().parent
+        if akar.is_dir() and jalur.is_file() and jalur.is_relative_to(akar):
+            return jalur
+    if getattr(settings, "STATIC_ROOT", None):
+        akar_statis = (Path(settings.STATIC_ROOT) / DIREKTORI_PWA_SOPIR).resolve()
+        calon = (akar_statis / (bersih or "index.html")).resolve()
+        if akar_statis.is_dir() and calon.is_file() and calon.is_relative_to(akar_statis):
+            return calon
+    return None
+
+
+@require_http_methods(["GET", "HEAD"])
+def aplikasi_sopir_pwa(_request, berkas=""):
+    potongan = (berkas or "").strip("/")
+    jalur = _cari_berkas_pwa(potongan)
+    if jalur is None and "." not in Path(potongan).name:
+        jalur = _cari_berkas_pwa("index.html")
+    if jalur is None:
+        raise Http404("Aplikasi Web Tracker Go belum tersedia.")
+    tipe, _ = mimetypes.guess_type(jalur.name)
+    if jalur.suffix == ".wasm":
+        tipe = "application/wasm"
+    elif jalur.suffix == ".js":
+        tipe = "application/javascript"
+    elif jalur.name == "manifest.json":
+        tipe = "application/manifest+json"
+    respons = FileResponse(jalur.open("rb"), content_type=tipe or "application/octet-stream")
+    if jalur.name in {
+        "index.html",
+        "flutter_bootstrap.js",
+        "flutter_service_worker.js",
+        "main.dart.js",
+        "manifest.json",
+        "version.json",
+    }:
+        respons["Cache-Control"] = "no-cache"
+    return respons
+
+
+def _redirect_galat_pwa(kembali: str, pesan: str):
+    tujuan = kembali if kembali.startswith("/go/") else "/go/"
+    frag = urlencode({"google_galat": pesan})
+    return redirect(f"{tujuan}#{frag}")
+
+
+@never_cache
+@require_GET
+def mulai_google_sopir(request):
+    kembali = (request.GET.get("kembali") or "/go/").strip()
+    if not kembali.startswith("/go/"):
+        kembali = "/go/"
+    if not google_web_tersedia():
+        return _redirect_galat_pwa(kembali, "Login Google belum aktif di server. Masuk memakai Nomor HP & PIN.")
+    alur = {
+        "mode": "sopir_pwa",
+        "state": token_urlsafe(32),
+        "nonce": token_urlsafe(32),
+        "verifier": token_urlsafe(48),
+        "kedaluwarsa": time() + MASA_ALUR_GOOGLE,
+        "pengguna": None,
+        "hash_sesi": None,
+        "lanjut": kembali,
+    }
+    request.session[KUNCI_ALUR_GOOGLE] = alur
+    digest = sha256(alur["verifier"].encode("ascii")).digest()
+    challenge = urlsafe_b64encode(digest).decode("ascii").rstrip("=")
+    parameter = urlencode({
+        "client_id": settings.GOOGLE_CLIENT_ID,
+        "redirect_uri": settings.GOOGLE_REDIRECT_URI,
+        "response_type": "code",
+        "scope": "openid email",
+        "prompt": "select_account",
+        "state": alur["state"],
+        "nonce": alur["nonce"],
+        "code_challenge": challenge,
+        "code_challenge_method": "S256",
+    })
+    return redirect(f"https://accounts.google.com/o/oauth2/v2/auth?{parameter}")
 
 
 class MasukTracker(LoginView):
@@ -149,11 +239,39 @@ def mulai_google(request, hubungkan=False):
 @require_GET
 def callback_google(request):
     alur = request.session.get(KUNCI_ALUR_GOOGLE)
+    mode_sopir_pwa = isinstance(alur, dict) and alur.get("mode") == "sopir_pwa"
+    kembali_pwa = (alur.get("lanjut") or "/go/") if isinstance(alur, dict) else "/go/"
     tujuan = "monitoring:profil" if request.user.is_authenticated else "monitoring:masuk"
     if not alur or not constant_time_compare(request.GET.get("state", ""), alur["state"]):
+        if mode_sopir_pwa:
+            return _redirect_galat_pwa(kembali_pwa, "Sesi Google tidak valid. Silakan coba lagi.")
         messages.error(request, "Permintaan Google tidak valid. Silakan mulai lagi.")
         return redirect(tujuan)
     del request.session[KUNCI_ALUR_GOOGLE]
+
+    if mode_sopir_pwa:
+        if time() >= alur["kedaluwarsa"]:
+            return _redirect_galat_pwa(kembali_pwa, "Permintaan Google kedaluwarsa. Silakan coba lagi.")
+        if request.GET.get("error") or not (kode_pwa := request.GET.get("code")):
+            return _redirect_galat_pwa(kembali_pwa, "Proses masuk dengan Google dibatalkan.")
+        if not google_web_tersedia():
+            return _redirect_galat_pwa(kembali_pwa, "Login Google belum tersedia di server.")
+        try:
+            klaim_pwa = verifikasi_identitas_google(tukar_kode_google(kode_pwa, alur["verifier"]))
+            nonce_pwa = klaim_pwa.get("nonce")
+            if not isinstance(nonce_pwa, str) or not constant_time_compare(nonce_pwa, alur["nonce"]):
+                raise IdentitasGoogleTidakValid
+        except (KredensialGoogleDitolak, GoogleTidakTersedia, IdentitasGoogleTidakValid):
+            return _redirect_galat_pwa(kembali_pwa, "Identitas Google belum dapat diverifikasi. Silakan coba lagi.")
+        tiket = token_urlsafe(32)
+        request.session[KUNCI_TIKET_SOPIR_PWA] = {
+            "tiket": tiket,
+            "sub": klaim_pwa["sub"],
+            "email": (klaim_pwa.get("email") or "").strip(),
+            "kedaluwarsa": time() + MASA_TIKET_SOPIR_PWA,
+        }
+        tujuan_pwa = kembali_pwa if kembali_pwa.startswith("/go/") else "/go/"
+        return redirect(f"{tujuan_pwa}#{urlencode({'google_tiket': tiket})}")
 
     pengguna = request.user
     hubungkan = alur["pengguna"] is not None

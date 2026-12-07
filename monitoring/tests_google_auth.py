@@ -238,3 +238,54 @@ class AutentikasiGoogleTests(TestCase):
             verifikasi.return_value["email_verified"] = False
             with self.assertRaises(IdentitasGoogleTidakValid):
                 verifikasi_identitas_google("token")
+
+    def test_alur_google_oauth_sopir_pwa_satu_kali_pakai(self):
+        sopir_pwa = Pengemudi.objects.create(
+            nama="Sopir iPhone PWA",
+            ekspeditur=self.ekspeditur,
+            email="iphone.pwa@example.com",
+        )
+        simpan_penugasan(sopir_pwa, {self.truk.pk})
+
+        mulai = self.client.get(reverse("monitoring:masuk_google_sopir"), {"kembali": "/go/"})
+        self.assertEqual(mulai.status_code, 302)
+        bagian = urlsplit(mulai["Location"])
+        self.assertEqual(bagian.netloc, "accounts.google.com")
+        parameter = parse_qs(bagian.query)
+        state = parameter["state"][0]
+        nonce = parameter["nonce"][0]
+
+        with (
+            patch("monitoring.views_google.tukar_kode_google", return_value="id-token-pwa"),
+            patch(
+                "monitoring.views_google.verifikasi_identitas_google",
+                return_value={
+                    "sub": "sub-iphone-pwa",
+                    "email": "iphone.pwa@example.com",
+                    "nonce": nonce,
+                },
+            ),
+        ):
+            cb = self.client.get(
+                reverse("monitoring:callback_google"),
+                {"state": state, "code": "kode-oauth-pwa"},
+            )
+        self.assertEqual(cb.status_code, 302)
+        self.assertTrue(cb["Location"].startswith("/go/#google_tiket="))
+        tiket = parse_qs(urlsplit(cb["Location"]).fragment)["google_tiket"][0]
+
+        hasil = self._kirim(
+            "api_tukar_tiket_google_pwa",
+            tiket=tiket,
+            instalasi=str(uuid4()),
+        )
+        self.assertEqual(hasil.status_code, 200)
+        self.assertEqual(hasil.json()["pengemudi"]["id"], sopir_pwa.pk)
+
+        # Tiket hanya berlaku satu kali pakai.
+        ulang = self._kirim(
+            "api_tukar_tiket_google_pwa",
+            tiket=tiket,
+            instalasi=str(uuid4()),
+        )
+        self.assertEqual(ulang.status_code, 401)

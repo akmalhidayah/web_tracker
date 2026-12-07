@@ -3,6 +3,8 @@ from base64 import b64decode, b64encode
 from binascii import Error as Base64Error
 from io import BytesIO
 
+from time import time
+
 from django.conf import settings
 from django.contrib.auth.hashers import is_password_usable, make_password
 from django.db import IntegrityError, OperationalError, transaction
@@ -12,6 +14,7 @@ from django.http import HttpResponse
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.cache import add_never_cache_headers, patch_vary_headers
+from django.utils.crypto import constant_time_compare
 from rest_framework import serializers
 from rest_framework.authentication import BaseAuthentication, get_authorization_header
 from rest_framework.exceptions import AuthenticationFailed, ParseError
@@ -36,7 +39,7 @@ from .cuaca import ambil_cuaca_koridor_tonasa
 from .foto_profil import BATAS_FOTO_PROFIL, PESAN_FOTO_PROFIL, normalisasi_foto_profil
 from .google_auth import GoogleTidakTersedia, IdentitasGoogleTidakValid, verifikasi_identitas_google
 from .models import AkunSopir, KejadianPerangkat, Pengemudi, SesiLoginSopir, SesiShift
-from .views_google import info_apk_sopir
+from .views_google import KUNCI_TIKET_SOPIR_PWA, info_apk_sopir
 from .telemetri import (
     konfigurasi_telemetri,
     mulai_shift_sopir,
@@ -147,6 +150,11 @@ class DataGoogleSopir(serializers.Serializer):
 
 
 class DataMasukGoogleSopir(DataGoogleSopir):
+    instalasi = serializers.UUIDField()
+
+
+class DataTukarTiketGooglePwa(serializers.Serializer):
+    tiket = serializers.CharField(max_length=256, write_only=True)
     instalasi = serializers.UUIDField()
 
 
@@ -380,6 +388,64 @@ class CuacaRuteSopir(ApiSopir):
         )
 
 
+def _masuk_atau_autolink_google_sopir(sub: str, email_google: str, instalasi):
+    with transaction.atomic():
+        akun = (
+            AkunSopir.objects.select_for_update(of=("self",))
+            .select_related("pengemudi__ekspeditur")
+            .filter(sub_google=sub, pengemudi__aktif=True, pengemudi__ekspeditur__aktif=True)
+            .first()
+        )
+        if akun is None and email_google:
+            kandidat = list(
+                Pengemudi.objects.select_for_update(of=("self",))
+                .select_related("ekspeditur", "akun_sopir")
+                .filter(
+                    aktif=True,
+                    ekspeditur__aktif=True,
+                    email__iexact=email_google,
+                )
+                .filter(Q(akun_sopir__isnull=True) | Q(akun_sopir__sub_google__isnull=True))[:2]
+            )
+            if len(kandidat) > 1:
+                return Response({
+                    "detail": "Email Google ini terdaftar pada lebih dari satu data pengemudi. Hubungi admin untuk merapikan email pengemudi.",
+                }, status=409)
+            if len(kandidat) == 1:
+                sopir = kandidat[0]
+                akun_ada = getattr(sopir, "akun_sopir", None)
+                if akun_ada is None:
+                    nomor_awal = None
+                    if sopir.nomor_hp:
+                        try:
+                            kandidat_hp = nomor_hp_login(sopir.nomor_hp)
+                        except ValueError:
+                            kandidat_hp = None
+                        if kandidat_hp and not AkunSopir.objects.filter(nomor_hp=kandidat_hp).exists():
+                            nomor_awal = kandidat_hp
+                    akun = AkunSopir.objects.create(
+                        pengemudi=sopir,
+                        nomor_hp=nomor_awal,
+                        pin_hash=make_password(None),
+                        sub_google=sub,
+                    )
+                    akun.pengemudi = sopir
+                else:
+                    akun = (
+                        AkunSopir.objects.select_for_update(of=("self",))
+                        .select_related("pengemudi__ekspeditur")
+                        .get(pk=akun_ada.pk)
+                    )
+                    akun.sub_google = sub
+                    akun.save(update_fields=["sub_google"])
+        if akun is None:
+            return Response({
+                "detail": "Email Google belum terdaftar pada data pengemudi aktif. Minta admin mengisi email di Data Pengemudi, atau masuk dengan nomor HP dan PIN lalu hubungkan di Profil.",
+            }, status=401)
+        token = buat_sesi_login_sopir(akun, instalasi, timezone.now())
+    return Response({"token": token, **profil_sopir(akun)})
+
+
 class MasukGoogleSopir(ApiGoogleSopir):
     authentication_classes = ()
     permission_classes = ()
@@ -389,63 +455,38 @@ class MasukGoogleSopir(ApiGoogleSopir):
         form.is_valid(raise_exception=True)
         data = form.validated_data
         klaim = verifikasi_identitas_google(data["id_token"])
-        sub = klaim["sub"]
-        email_google = (klaim.get("email") or "").strip()
-        with transaction.atomic():
-            akun = (
-                AkunSopir.objects.select_for_update(of=("self",))
-                .select_related("pengemudi__ekspeditur")
-                .filter(sub_google=sub, pengemudi__aktif=True, pengemudi__ekspeditur__aktif=True)
-                .first()
-            )
-            if akun is None and email_google:
-                kandidat = list(
-                    Pengemudi.objects.select_for_update(of=("self",))
-                    .select_related("ekspeditur", "akun_sopir")
-                    .filter(
-                        aktif=True,
-                        ekspeditur__aktif=True,
-                        email__iexact=email_google,
-                    )
-                    .filter(Q(akun_sopir__isnull=True) | Q(akun_sopir__sub_google__isnull=True))[:2]
-                )
-                if len(kandidat) > 1:
-                    return Response({
-                        "detail": "Email Google ini terdaftar pada lebih dari satu data pengemudi. Hubungi admin untuk merapikan email pengemudi.",
-                    }, status=409)
-                if len(kandidat) == 1:
-                    sopir = kandidat[0]
-                    akun_ada = getattr(sopir, "akun_sopir", None)
-                    if akun_ada is None:
-                        nomor_awal = None
-                        if sopir.nomor_hp:
-                            try:
-                                kandidat_hp = nomor_hp_login(sopir.nomor_hp)
-                            except ValueError:
-                                kandidat_hp = None
-                            if kandidat_hp and not AkunSopir.objects.filter(nomor_hp=kandidat_hp).exists():
-                                nomor_awal = kandidat_hp
-                        akun = AkunSopir.objects.create(
-                            pengemudi=sopir,
-                            nomor_hp=nomor_awal,
-                            pin_hash=make_password(None),
-                            sub_google=sub,
-                        )
-                        akun.pengemudi = sopir
-                    else:
-                        akun = (
-                            AkunSopir.objects.select_for_update(of=("self",))
-                            .select_related("pengemudi__ekspeditur")
-                            .get(pk=akun_ada.pk)
-                        )
-                        akun.sub_google = sub
-                        akun.save(update_fields=["sub_google"])
-            if akun is None:
-                return Response({
-                    "detail": "Email Google belum terdaftar pada data pengemudi aktif. Minta admin mengisi email di Data Pengemudi, atau masuk dengan nomor HP dan PIN lalu hubungkan di Profil.",
-                }, status=401)
-            token = buat_sesi_login_sopir(akun, data["instalasi"], timezone.now())
-        return Response({"token": token, **profil_sopir(akun)})
+        return _masuk_atau_autolink_google_sopir(
+            klaim["sub"],
+            (klaim.get("email") or "").strip(),
+            data["instalasi"],
+        )
+
+
+class TukarTiketGoogleSopirPwa(ApiGoogleSopir):
+    authentication_classes = ()
+    permission_classes = ()
+
+    def post(self, request):
+        form = DataTukarTiketGooglePwa(data=request.data)
+        form.is_valid(raise_exception=True)
+        data = form.validated_data
+        simpanan = request.session.get(KUNCI_TIKET_SOPIR_PWA)
+        if not isinstance(simpanan, dict):
+            return Response({"detail": "Sesi login Google sudah berakhir. Silakan ulangi."}, status=401)
+        del request.session[KUNCI_TIKET_SOPIR_PWA]
+        tiket_sesi = simpanan.get("tiket")
+        kedaluwarsa = simpanan.get("kedaluwarsa") or 0
+        if (
+            not isinstance(tiket_sesi, str)
+            or time() >= kedaluwarsa
+            or not constant_time_compare(data["tiket"], tiket_sesi)
+        ):
+            return Response({"detail": "Tiket login Google sudah kedaluwarsa. Silakan ulangi."}, status=401)
+        return _masuk_atau_autolink_google_sopir(
+            simpanan.get("sub") or "",
+            (simpanan.get("email") or "").strip(),
+            data["instalasi"],
+        )
 
 
 class HubungkanGoogleSopir(ApiGoogleSopir):

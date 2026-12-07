@@ -16,6 +16,7 @@ from monitoring.api_sopir import (
     SetujuSopir,
     TerimaTitikGps,
     TrukSopir,
+    TukarTiketGoogleSopirPwa,
     UbahPinSopir,
 )
 
@@ -26,6 +27,7 @@ urlpatterns = [
     path("api/v1/driver/weather/", CuacaRuteSopir.as_view(), name="api_cuaca_sopir"),
     path("api/v1/driver/google/config/", KonfigurasiGoogleSopir.as_view(), name="api_konfigurasi_google_sopir"),
     path("api/v1/driver/google/login/", MasukGoogleSopir.as_view(), name="api_masuk_google_sopir"),
+    path("api/v1/driver/google/pwa-exchange/", TukarTiketGoogleSopirPwa.as_view(), name="api_tukar_tiket_google_pwa"),
     path("api/v1/driver/google/link/", HubungkanGoogleSopir.as_view(), name="api_hubungkan_google_sopir"),
     path("api/v1/driver/session/", PulihkanSesiSopir.as_view(), name="api_sesi_sopir"),
     path("api/v1/driver/profile/", ProfilAkunSopir.as_view(), name="api_profil_sopir"),

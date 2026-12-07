@@ -554,8 +554,8 @@ class TelemetriDanShiftTests(TestCase):
         respons = self.client.get(reverse("api_versi_aplikasi_sopir"))
         self.assertEqual(respons.status_code, 200)
         data = respons.json()
-        self.assertEqual(data["versi"], "1.0.13")
-        self.assertEqual(data["build"], 15)
+        self.assertEqual(data["versi"], "1.0.14")
+        self.assertEqual(data["build"], 16)
         if data["tersedia"]:
             self.assertTrue(data["url_unduh"].endswith(reverse("monitoring:unduh_apk")))
 
@@ -564,9 +564,21 @@ class TelemetriDanShiftTests(TestCase):
         self.assertNotContains(masuk_html, "Ketuk untuk mengunduh APK resmi")
         self.assertNotContains(masuk_html, "Unduh APK Sopir")
         if data["tersedia"]:
-            self.assertContains(masuk_html, "Versi 1.0.13")
+            self.assertContains(masuk_html, "Versi 1.0.14")
         self.assertContains(masuk_html, "data-toggle-tema")
         self.assertContains(masuk_html, "tema.js")
+
+        pwa_html = self.client.get("/go/")
+        self.assertEqual(pwa_html.status_code, 200)
+        isi_pwa = b"".join(pwa_html.streaming_content).decode("utf-8")
+        self.assertIn('<base href="/go/">', isi_pwa)
+        self.assertIn("Tracker Go", isi_pwa)
+        pwa_html.close()
+
+        pwa_manifest = self.client.get("/go/manifest.json")
+        self.assertEqual(pwa_manifest.status_code, 200)
+        self.assertEqual(pwa_manifest["Content-Type"], "application/manifest+json")
+        pwa_manifest.close()
 
         self.client.force_login(self.admin)
         dash_html = self.client.get(reverse("monitoring:monitoring"))

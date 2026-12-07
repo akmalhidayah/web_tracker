@@ -1,6 +1,18 @@
 {$CADDY_SITE::80} {
 	encode zstd gzip
 
+	redir /go /go/ 308
+
+	handle_path /go/* {
+		root * /srv/staticfiles/monitoring/go
+		@aset_pwa path /assets/* /canvaskit/* /icons/* *.wasm *.png *.otf *.ttf
+		header @aset_pwa Cache-Control "public, max-age=604800"
+		@inti_pwa path / /index.html /flutter_bootstrap.js /flutter_service_worker.js /main.dart.js /manifest.json /version.json
+		header @inti_pwa Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
+	}
+
 	handle_path /static/* {
 		root * /srv/staticfiles
 		@apk path *.apk
