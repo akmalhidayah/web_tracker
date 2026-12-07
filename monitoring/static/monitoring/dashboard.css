@@ -2420,6 +2420,7 @@ a.fleet-cal-day:hover:not(.is-selected) {
   order: -1;
 }
 .gps-check-row .helptext { width: 100%; margin: 0; }
+.profile-field[hidden], [data-khusus-gps-perangkat][hidden] { display: none !important; }
 .gps-mapping-panel { margin-top: 16px; }
 .gps-mapping-panel .panel-heading h2 { margin: 0; font-size: 1rem; }
 .gps-mapping-panel .panel-heading .helptext { margin: 4px 0 0; font-weight: 400; }

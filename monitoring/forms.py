@@ -1,4 +1,5 @@
 from base64 import b64encode
+import json
 
 from django import forms
 from django.contrib.admin.widgets import FilteredSelectMultiple
@@ -198,6 +199,16 @@ class TrukAdminForm(forms.ModelForm):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.fields["sumber_gps"].required = False
+        peta_mode = {
+            str(pk): mode
+            for pk, mode in Ekspeditur.objects.values_list("pk", "sumber_gps")
+        }
+        self.fields["sumber_gps"].widget.attrs["data-peta-mode-ekspeditur"] = json.dumps(peta_mode)
+        if self.instance.ekspeditur_id:
+            self.fields["sumber_gps"].widget.attrs["data-mode-ekspeditur"] = peta_mode.get(
+                str(self.instance.ekspeditur_id),
+                Ekspeditur.ModeGps.APLIKASI,
+            )
         self.fields["id_gps_eksternal"].help_text = (
             "Opsional. Kosongkan bila unit di platform GPS terdaftar dengan Nomor Polisi atau Nomor Lambung yang sama."
         )
@@ -303,6 +314,14 @@ class IntegrasiGpsForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self._gps_lama = None
+        if self.instance and self.instance.pk:
+            self._gps_lama = {
+                "gps_penyedia": self.instance.gps_penyedia,
+                "gps_mode_auth": self.instance.gps_mode_auth,
+                "gps_api_url": self.instance.gps_api_url,
+                "gps_api_username": self.instance.gps_api_username,
+            }
         self.fields["sumber_gps"].help_text = (
             "Sumber pelacakan utama untuk armada ekspeditur ini (masih bisa diatur berbeda per truk bila armada campuran)."
         )
@@ -331,6 +350,9 @@ class IntegrasiGpsForm(forms.ModelForm):
         )
 
     def clean_gps_api_url(self):
+        sumber = self.data.get(self.add_prefix("sumber_gps")) if self.is_bound else None
+        if sumber == Ekspeditur.ModeGps.APLIKASI:
+            return self._gps_lama["gps_api_url"] if self._gps_lama else ""
         url = (self.cleaned_data.get("gps_api_url") or "").strip()
         if not url:
             return ""
@@ -341,6 +363,11 @@ class IntegrasiGpsForm(forms.ModelForm):
 
     def clean(self):
         data = super().clean()
+        sumber = data.get("sumber_gps") or Ekspeditur.ModeGps.APLIKASI
+        if sumber == Ekspeditur.ModeGps.APLIKASI:
+            data["gps_api_aktif"] = False
+            return data
+
         aktif = bool(data.get("gps_api_aktif"))
         mode_auth = data.get("gps_mode_auth") or Ekspeditur.MetodeAuthGps.TOKEN
         url = (data.get("gps_api_url") or "").strip()
@@ -362,12 +389,18 @@ class IntegrasiGpsForm(forms.ModelForm):
 
     def save(self, commit=True):
         ekspeditur = super().save(commit=False)
-        if self.cleaned_data.get("token_api_baru"):
-            ekspeditur.gps_api_token = self.cleaned_data["token_api_baru"].strip()
-        if self.cleaned_data.get("password_api_baru"):
-            ekspeditur.gps_api_password = self.cleaned_data["password_api_baru"]
-        if self.cleaned_data.get("token_webhook_baru"):
-            ekspeditur.gps_webhook_secret = self.cleaned_data["token_webhook_baru"].strip()
+        if ekspeditur.sumber_gps == Ekspeditur.ModeGps.APLIKASI:
+            ekspeditur.gps_api_aktif = False
+            if self._gps_lama:
+                for kolom, nilai in self._gps_lama.items():
+                    setattr(ekspeditur, kolom, nilai)
+        else:
+            if self.cleaned_data.get("token_api_baru"):
+                ekspeditur.gps_api_token = self.cleaned_data["token_api_baru"].strip()
+            if self.cleaned_data.get("password_api_baru"):
+                ekspeditur.gps_api_password = self.cleaned_data["password_api_baru"]
+            if self.cleaned_data.get("token_webhook_baru"):
+                ekspeditur.gps_webhook_secret = self.cleaned_data["token_webhook_baru"].strip()
         if commit:
             ekspeditur.save()
         return ekspeditur

@@ -26,6 +26,59 @@
     });
   }
 
+  const pilihSumberGps = document.querySelector('select[name="sumber_gps"]');
+  if (pilihSumberGps) {
+    const formGps = pilihSumberGps.closest('form') || document;
+    const barisField = (nama) => formGps.querySelector(`[name="${nama}"]`)?.closest('.form-row, .profile-field');
+    const pilihAuthGps = formGps.querySelector('select[name="gps_mode_auth"]');
+    const pilihEkspeditur = formGps.querySelector('select[name="ekspeditur"]');
+    const adalahFormEkspeditur = Boolean(
+      pilihAuthGps || formGps.querySelector('[name="gps_api_url"]') || formGps.querySelector('[name="token_api_baru"]'),
+    );
+
+    let petaModeEkspeditur = {};
+    try {
+      petaModeEkspeditur = JSON.parse(pilihSumberGps.dataset.petaModeEkspeditur || '{}') || {};
+    } catch {
+      petaModeEkspeditur = {};
+    }
+
+    const aturTampil = (el, tampil) => {
+      if (el) el.hidden = !tampil;
+    };
+
+    const segarkanFormGps = () => {
+      if (adalahFormEkspeditur) {
+        const pakaiPerangkat = pilihSumberGps.value === 'perangkat';
+        const modeAuth = pilihAuthGps?.value || 'token';
+        for (const nama of ['gps_penyedia', 'gps_mode_auth', 'gps_api_url', 'token_webhook_baru', 'gps_api_aktif']) {
+          aturTampil(barisField(nama), pakaiPerangkat);
+        }
+        aturTampil(barisField('token_api_baru'), pakaiPerangkat && modeAuth === 'token');
+        aturTampil(barisField('gps_api_username'), pakaiPerangkat && modeAuth === 'akun');
+        aturTampil(barisField('password_api_baru'), pakaiPerangkat && modeAuth === 'akun');
+        document.querySelectorAll('[data-khusus-gps-perangkat]').forEach((el) => {
+          el.hidden = !pakaiPerangkat;
+        });
+        return;
+      }
+
+      let pakaiPerangkatTruk = pilihSumberGps.value === 'perangkat';
+      if (pilihSumberGps.value === 'ikuti') {
+        const idEksp = pilihEkspeditur?.value || '';
+        const modeInduk = (idEksp && petaModeEkspeditur[idEksp]) || pilihSumberGps.dataset.modeEkspeditur || 'aplikasi';
+        pakaiPerangkatTruk = modeInduk === 'perangkat';
+      }
+      aturTampil(barisField('id_gps_eksternal'), pakaiPerangkatTruk);
+      aturTampil(barisField('pengemudi_tetap'), pakaiPerangkatTruk);
+    };
+
+    segarkanFormGps();
+    pilihSumberGps.addEventListener('change', segarkanFormGps);
+    pilihAuthGps?.addEventListener('change', segarkanFormGps);
+    pilihEkspeditur?.addEventListener('change', segarkanFormGps);
+  }
+
   const tombol = document.querySelector('.sidebar-toggle');
   const sidebar = document.getElementById('sidebar-utama');
   if (!tombol || !sidebar) return;

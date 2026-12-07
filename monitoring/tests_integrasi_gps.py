@@ -302,6 +302,26 @@ class IntegrasiGpsEksternalTest(TestCase):
         self.assertEqual(self.vendor.gps_api_token, "rahasia-api-123")
         self.assertEqual(self.vendor.gps_penyedia, "Platform Armada Kalla")
 
+        # Bila dikembalikan ke Aplikasi Sopir (Tracker Go), sinkronisasi otomatis ikut nonaktif
+        resp_aplikasi = self.client.post(
+            url,
+            {
+                "aksi": "simpan",
+                "sumber_gps": Ekspeditur.ModeGps.APLIKASI,
+                "gps_mode_auth": Ekspeditur.MetodeAuthGps.TOKEN,
+                "gps_api_aktif": "on",
+            },
+        )
+        self.assertEqual(resp_aplikasi.status_code, 302)
+        self.vendor.refresh_from_db()
+        self.assertEqual(self.vendor.sumber_gps, Ekspeditur.ModeGps.APLIKASI)
+        self.assertFalse(self.vendor.gps_api_aktif)
+
+        # Kembalikan ke mode perangkat untuk menguji Tes Koneksi
+        self.vendor.sumber_gps = Ekspeditur.ModeGps.PERANGKAT
+        self.vendor.gps_api_aktif = True
+        self.vendor.save(update_fields=["sumber_gps", "gps_api_aktif"])
+
         # Uji tombol Tes Koneksi API dengan mock HTTP response
         sesi_mock = MagicMock()
         mock_session_cls.return_value.__enter__.return_value = sesi_mock

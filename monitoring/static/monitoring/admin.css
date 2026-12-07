@@ -142,7 +142,9 @@ body.login #container {
 
 .tonasa-admin fieldset.module { overflow: hidden; }
 .tonasa-admin fieldset.module .form-row { padding: 15px 16px; }
-.tonasa-admin fieldset.module .form-row:last-child { border-bottom: 0; }
+.tonasa-admin fieldset.module .form-row[hidden] { display: none !important; }
+.tonasa-admin fieldset.module .form-row:last-child,
+.tonasa-admin fieldset.module .form-row:not([hidden]):not(:has(~ .form-row:not([hidden]))) { border-bottom: 0; }
 .tonasa-admin .aligned label { color: var(--ink); font-size: .875rem; }
 .tonasa-admin .aligned input:not([type="checkbox"], [type="radio"]),
 .tonasa-admin .aligned select, .tonasa-admin .aligned textarea {
@@ -150,7 +152,11 @@ body.login #container {
   border-radius: 8px;
   max-width: 100%;
 }
-.tonasa-admin .aligned .vTextField { width: min(100%, 390px); }
+.tonasa-admin .aligned :is(.vTextField, .vURLField, input[type="text"], input[type="url"], input[type="email"], input[type="password"]) {
+  width: min(100%, 420px);
+  padding-inline: 10px;
+}
+.tonasa-admin .aligned select:not([multiple]) { min-width: min(100%, 260px); }
 .tonasa-admin .aligned select[multiple] { padding: 0; }
 .tonasa-admin .submit-row {
   justify-content: flex-start;

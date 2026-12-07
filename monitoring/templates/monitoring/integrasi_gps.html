@@ -71,7 +71,7 @@
             {% endif %}
           </dd>
         </div>
-        <div>
+        <div data-khusus-gps-perangkat{% if ekspeditur_target.sumber_gps != 'perangkat' %} hidden{% endif %}>
           <dt>Sinkronisasi otomatis (tiap 15 detik)</dt>
           <dd>
             {% if ekspeditur_target.gps_api_aktif and ekspeditur_target.kredensial_gps_lengkap %}
@@ -87,7 +87,7 @@
           <dt>Komposisi unit aktif</dt>
           <dd>{{ jumlah_unit_gps }} unit GPS kendaraan · {{ jumlah_unit_aplikasi }} unit Tracker Go</dd>
         </div>
-        <div>
+        <div data-khusus-gps-perangkat{% if ekspeditur_target.sumber_gps != 'perangkat' %} hidden{% endif %}>
           <dt>Sinkronisasi terakhir</dt>
           <dd>
             {% if ekspeditur_target.gps_sinkron_terakhir %}
@@ -98,14 +98,14 @@
           </dd>
         </div>
         {% if ekspeditur_target.gps_status_terakhir %}
-          <div>
+          <div data-khusus-gps-perangkat{% if ekspeditur_target.sumber_gps != 'perangkat' %} hidden{% endif %}>
             <dt>Catatan koneksi terakhir</dt>
             <dd>{{ ekspeditur_target.gps_status_terakhir }}</dd>
           </div>
         {% endif %}
       </dl>
 
-      <div class="gps-quick-actions">
+      <div class="gps-quick-actions" data-khusus-gps-perangkat{% if ekspeditur_target.sumber_gps != 'perangkat' %} hidden{% endif %}>
         <form method="post" action="{{ url_halaman }}">
           {% csrf_token %}
           <input type="hidden" name="aksi" value="tes">
@@ -122,7 +122,7 @@
         </form>
       </div>
 
-      <div class="gps-webhook-box">
+      <div class="gps-webhook-box" data-khusus-gps-perangkat{% if ekspeditur_target.sumber_gps != 'perangkat' %} hidden{% endif %}>
         <h3>Endpoint Push Webhook (Opsional)</h3>
         <p class="helptext">
           Bila penyedia GPS armada mendukung pengiriman langsung (Push/Forwarding JSON), gunakan URL berikut dengan header
@@ -143,7 +143,7 @@
     <section class="panel profile-card" aria-labelledby="konfigurasi-api-gps">
       <header class="profile-card-heading">
         <span class="profile-tile">{% include 'monitoring/partials/ikon.html' with ikon='kunci' only %}</span>
-        <h2 id="konfigurasi-api-gps">Pengaturan Kredensial API GPS Kendaraan</h2>
+        <h2 id="konfigurasi-api-gps">Sumber Pelacakan GPS Armada</h2>
       </header>
       <form class="profile-form" method="post" action="{{ url_halaman }}">
         {% csrf_token %}
