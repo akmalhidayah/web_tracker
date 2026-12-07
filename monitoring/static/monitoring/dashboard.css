@@ -2366,6 +2366,67 @@ a.fleet-cal-day:hover:not(.is-selected) {
 .vendor-master-trucks { display: flex; flex-wrap: wrap; gap: 4px; }
 .vendor-master-status { --tone: #475569; --tint: #eef1f6; margin: 0; }
 .vendor-master-status.is-active { --tone: #14663d; --tint: #e8f6ed; }
+.vendor-master-status.is-gps { --tone: #1d4ed8; --tint: #e8efff; }
+.vendor-master-heading-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.vendor-master-heading-actions .button { text-decoration: none; }
+
+.gps-vendor-tabs { padding: 10px 14px; margin-bottom: 14px; }
+.gps-master-layout {
+  display: grid;
+  grid-template-columns: minmax(290px, 380px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.gps-facts dd { margin-top: 3px; }
+.gps-quick-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+.gps-quick-actions form { margin: 0; }
+.gps-webhook-box {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-subtle, var(--chrome-light));
+}
+.gps-webhook-box h3 { margin: 0 0 4px; font-size: .86rem; }
+.gps-webhook-url {
+  display: block;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--paper);
+  color: var(--ink);
+  font-size: .76rem;
+  overflow-wrap: anywhere;
+}
+.gps-webhook-form { margin-top: 10px; }
+.gps-check-row > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.gps-check-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+  accent-color: var(--chrome);
+  order: -1;
+}
+.gps-check-row .helptext { width: 100%; margin: 0; }
+.gps-mapping-panel { margin-top: 16px; }
+.gps-mapping-panel .panel-heading h2 { margin: 0; font-size: 1rem; }
+.gps-mapping-panel .panel-heading .helptext { margin: 4px 0 0; font-weight: 400; }
+.gps-subnote { color: var(--muted); font-size: .75rem; font-weight: 400; }
+@media (max-width: 940px) {
+  .gps-master-layout { grid-template-columns: minmax(0, 1fr); }
+}
 .vendor-master-pages {
   display: flex;
   align-items: center;
@@ -2967,4 +3028,16 @@ a.fleet-cal-day:hover:not(.is-selected) {
   border-color: #166534;
   background: #092c20;
   color: #d1fae5;
+}
+:root[data-tema="gelap"] .vendor-master-status {
+  --tone: #cbd5e1;
+  --tint: #232e42;
+}
+:root[data-tema="gelap"] .vendor-master-status.is-active {
+  --tone: #6ee7b7;
+  --tint: #0a3626;
+}
+:root[data-tema="gelap"] .vendor-master-status.is-gps {
+  --tone: #93c5fd;
+  --tint: #172b4d;
 }

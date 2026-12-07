@@ -14,11 +14,58 @@ class Ekspeditur(models.Model):
         MERAH_MUDA = "#9c3059", "Merah muda"
         ABU = "#475569", "Abu"
 
+    class ModeGps(models.TextChoices):
+        APLIKASI = "aplikasi", "Aplikasi Sopir (Tracker Go)"
+        PERANGKAT = "perangkat", "Alat GPS Kendaraan (API Eksternal)"
+
+    class MetodeAuthGps(models.TextChoices):
+        TOKEN = "token", "API Token (Header Token / Bearer)"
+        AKUN = "akun", "Akun Sub-User (Username & Password)"
+
     kode = models.SlugField(max_length=32, unique=True)
     nama = models.CharField(max_length=150, unique=True)
     nama_singkat = models.CharField(max_length=40)
     warna = models.CharField(max_length=7, choices=Warna.choices, default=Warna.ABU)
     aktif = models.BooleanField(default=True)
+
+    sumber_gps = models.CharField(
+        "Sumber GPS default",
+        max_length=16,
+        choices=ModeGps.choices,
+        default=ModeGps.APLIKASI,
+    )
+    gps_api_aktif = models.BooleanField("Sinkronisasi otomatis GPS eksternal", default=False)
+    gps_penyedia = models.CharField("Nama platform / penyedia GPS", max_length=60, blank=True)
+    gps_mode_auth = models.CharField(
+        "Metode autentikasi API",
+        max_length=16,
+        choices=MetodeAuthGps.choices,
+        default=MetodeAuthGps.TOKEN,
+    )
+    gps_api_url = models.URLField(
+        "URL Endpoint API Posisi",
+        max_length=255,
+        blank=True,
+    )
+    gps_api_token = models.CharField("API Token", max_length=512, blank=True)
+    gps_api_username = models.CharField("Username API / Sub-User", max_length=120, blank=True)
+    gps_api_password = models.CharField("Password API / Sub-User", max_length=255, blank=True)
+    gps_webhook_secret = models.CharField("Token Rahasia Webhook Push", max_length=128, blank=True)
+    gps_sinkron_terakhir = models.DateTimeField(null=True, blank=True, editable=False)
+    gps_status_terakhir = models.CharField(max_length=255, blank=True, editable=False)
+
+    @property
+    def kredensial_gps_lengkap(self) -> bool:
+        if not self.gps_api_url.strip():
+            return False
+        if self.gps_mode_auth == self.MetodeAuthGps.AKUN:
+            return bool(self.gps_api_username.strip() and self.gps_api_password)
+        return bool(self.gps_api_token.strip())
+
+    @property
+    def label_penyedia_gps(self) -> str:
+        penyedia = self.gps_penyedia.strip()
+        return f"GPS Kendaraan ({penyedia})" if penyedia else "GPS Kendaraan"
 
     class Meta:
         verbose_name = "ekspeditur"
@@ -44,6 +91,11 @@ class AkunGoogleWeb(models.Model):
 
 
 class Truk(models.Model):
+    class SumberGps(models.TextChoices):
+        IKUTI = "ikuti", "Ikuti pengaturan ekspeditur"
+        APLIKASI = "aplikasi", "Aplikasi Sopir (Tracker Go)"
+        PERANGKAT = "perangkat", "Alat GPS Kendaraan (API Eksternal)"
+
     nomor = models.CharField("Nomor lambung", max_length=32, unique=True)
     ekspeditur = models.ForeignKey(Ekspeditur, on_delete=models.PROTECT)
     plat = models.CharField("Nomor polisi", max_length=24, blank=True)
@@ -55,7 +107,34 @@ class Truk(models.Model):
         null=True,
         validators=[MinValueValidator(Decimal("0.01"))],
     )
+    sumber_gps = models.CharField(
+        "Sumber GPS",
+        max_length=16,
+        choices=SumberGps.choices,
+        default=SumberGps.IKUTI,
+    )
+    id_gps_eksternal = models.CharField(
+        "ID Alat / Nopol di Platform GPS",
+        max_length=64,
+        blank=True,
+    )
+    pengemudi_tetap = models.ForeignKey(
+        "Pengemudi",
+        verbose_name="Pengemudi utama (Unit GPS)",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="truk_gps_tetap",
+    )
     aktif = models.BooleanField(default=True)
+
+    @property
+    def pakai_gps_perangkat(self) -> bool:
+        if self.sumber_gps == self.SumberGps.PERANGKAT:
+            return True
+        if self.sumber_gps == self.SumberGps.APLIKASI:
+            return False
+        return self.ekspeditur.sumber_gps == Ekspeditur.ModeGps.PERANGKAT
 
     class Meta:
         verbose_name = "truk"

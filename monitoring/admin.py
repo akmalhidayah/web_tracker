@@ -9,7 +9,13 @@ from django.utils.decorators import method_decorator
 from django.views.decorators.debug import sensitive_post_parameters
 
 from .akun_sopir import simpan_akun_dan_penugasan_sopir
-from .forms import PengemudiForm, PenggunaTambahForm, PenggunaUbahForm
+from .forms import (
+    EkspediturAdminForm,
+    PengemudiForm,
+    PenggunaTambahForm,
+    PenggunaUbahForm,
+    TrukAdminForm,
+)
 from .foto_profil import url_foto_pengemudi
 from .models import (
     AksesVendor,
@@ -206,15 +212,52 @@ class GrupAdmin(KhususAdministrator, PanelAdminMixin, GroupAdmin):
 
 
 @admin.register(Ekspeditur)
+@method_decorator(
+    sensitive_post_parameters("token_api_baru", "password_api_baru", "token_webhook_baru"),
+    name="changeform_view",
+)
 class EkspediturAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
     panel_ikon = "vendor"
     panel_tambah = "Ekspeditur"
-    panel_deskripsi = "Perusahaan pemilik armada. Nama singkat dan warnanya dipakai di Monitoring dan Laporan."
+    panel_deskripsi = "Perusahaan pemilik armada, warna identitas, dan konfigurasi sumber pelacakan GPS."
     panel_cari = "Cari nama, kode, atau nama singkat…"
-    list_display = ("nama", "kode", "nama_singkat", "warna_chip", "status")
-    list_filter = ("aktif",)
-    search_fields = ("nama", "nama_singkat", "kode")
+    form = EkspediturAdminForm
+    fieldsets = (
+        ("Identitas Ekspeditur", {"fields": ("nama", "nama_singkat", "kode", "warna", "aktif")}),
+        (
+            "Integrasi Alat GPS Kendaraan (API Eksternal)",
+            {
+                "fields": (
+                    "sumber_gps",
+                    "gps_penyedia",
+                    "gps_mode_auth",
+                    "gps_api_url",
+                    "token_api_baru",
+                    "gps_api_username",
+                    "password_api_baru",
+                    "token_webhook_baru",
+                    "gps_api_aktif",
+                ),
+                "description": (
+                    "Siapkan koneksi API GPS armada bila ekspeditur memakai perangkat GPS yang terpasang di kendaraan. "
+                    "Token dan password tersimpan tersembunyi."
+                ),
+            },
+        ),
+    )
+    list_display = ("nama", "kode", "nama_singkat", "sumber_gps_tampil", "warna_chip", "status")
+    list_filter = ("aktif", "sumber_gps", "gps_api_aktif")
+    search_fields = ("nama", "nama_singkat", "kode", "gps_penyedia")
     prepopulated_fields = {"kode": ("nama_singkat",)}
+
+    @admin.display(description="Sumber GPS", ordering="sumber_gps")
+    def sumber_gps_tampil(self, obj):
+        if obj.sumber_gps == Ekspeditur.ModeGps.PERANGKAT or obj.gps_api_aktif:
+            label = obj.label_penyedia_gps
+            if obj.gps_api_aktif and obj.kredensial_gps_lengkap:
+                return format_html('<span class="pil pil-admin">{} · Aktif</span>', label)
+            return format_html('<span class="pil pil-staf">{}</span>', label)
+        return "Tracker Go"
 
     @admin.display(description="Warna", ordering="warna")
     def warna_chip(self, obj):
@@ -246,12 +289,34 @@ class EkspediturAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
 class TrukAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
     panel_ikon = "truk"
     panel_tambah = "Truk"
-    panel_deskripsi = "Nomor lambung, nomor polisi, dan kapasitas tiap armada ekspeditur."
-    panel_cari = "Cari nomor lambung, plat, atau ekspeditur…"
-    list_display = ("nomor", "ekspeditur_chip", "plat", "kapasitas_ton", "status")
-    list_filter = ("ekspeditur", "aktif")
-    search_fields = ("nomor", "plat", "ekspeditur__nama")
-    list_select_related = ("ekspeditur",)
+    panel_deskripsi = "Nomor lambung, nomor polisi, kapasitas, serta pemetaan sumber GPS dan pengemudi unit."
+    panel_cari = "Cari nomor lambung, plat, ID GPS, atau ekspeditur…"
+    form = TrukAdminForm
+    fieldsets = (
+        ("Identitas Armada", {"fields": ("nomor", "ekspeditur", "plat", "kapasitas", "aktif")}),
+        (
+            "Sumber Pelacakan GPS & Pengemudi Unit",
+            {
+                "fields": ("sumber_gps", "id_gps_eksternal", "pengemudi_tetap"),
+                "description": (
+                    "Atur bila unit menggunakan alat GPS terpasang di kendaraan. "
+                    "Bila ID Alat dikosongkan, pencocokan memakai Nomor Polisi atau Nomor Lambung."
+                ),
+            },
+        ),
+    )
+    list_display = (
+        "nomor",
+        "ekspeditur_chip",
+        "plat",
+        "kapasitas_ton",
+        "sumber_gps_tampil",
+        "pengemudi_tetap_tampil",
+        "status",
+    )
+    list_filter = ("ekspeditur", "sumber_gps", "aktif")
+    search_fields = ("nomor", "plat", "id_gps_eksternal", "ekspeditur__nama", "pengemudi_tetap__nama")
+    list_select_related = ("ekspeditur", "pengemudi_tetap")
 
     @admin.display(description="Ekspeditur", ordering="ekspeditur__nama")
     def ekspeditur_chip(self, obj):
@@ -262,6 +327,16 @@ class TrukAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
         if obj.kapasitas is None:
             return "—"
         return f"{teks_ton(obj.kapasitas)} ton"
+
+    @admin.display(description="Sumber GPS", ordering="sumber_gps")
+    def sumber_gps_tampil(self, obj):
+        if obj.pakai_gps_perangkat:
+            return format_html('<span class="pil pil-staf">{}</span>', obj.ekspeditur.label_penyedia_gps)
+        return "Tracker Go"
+
+    @admin.display(description="Pengemudi unit", ordering="pengemudi_tetap__nama")
+    def pengemudi_tetap_tampil(self, obj):
+        return obj.pengemudi_tetap.nama if obj.pengemudi_tetap_id and obj.pengemudi_tetap else "—"
 
     @admin.display(description="Status", ordering="aktif")
     def status(self, obj):
@@ -291,19 +366,29 @@ class TrukAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
 class PengemudiAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
     panel_ikon = "orang"
     panel_tambah = "Pengemudi"
-    panel_deskripsi = "Pengemudi per ekspeditur beserta nomor HP yang dipakai untuk masuk ke aplikasi."
+    panel_deskripsi = "Data pengemudi per ekspeditur untuk aplikasi Tracker Go maupun armada ber-GPS kendaraan."
     panel_cari = "Cari nama, nomor HP, atau ekspeditur…"
     form = PengemudiForm
     fieldsets = (
         (None, {"fields": ("foto_baru", "nama", "email", "ekspeditur", "aktif")}),
-        ("Akun aplikasi sopir", {"fields": ("nomor_hp", "pin_baru")}),
-        ("Penugasan", {"fields": ("truk_ditugaskan",)}),
+        (
+            "Akun aplikasi Tracker Go (opsional untuk unit GPS kendaraan)",
+            {"fields": ("nomor_hp", "pin_baru")},
+        ),
+        ("Penugasan armada", {"fields": ("truk_ditugaskan",)}),
     )
     list_display = ("profil_pengemudi", "ekspeditur_chip", "nomor_hp_tampil", "login_mobile", "status")
     list_display_links = ("profil_pengemudi",)
     list_filter = ("ekspeditur", "aktif")
     search_fields = ("nama", "email", "nomor_hp", "ekspeditur__nama")
     list_select_related = ("ekspeditur", "akun_sopir")
+
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .prefetch_related("penugasan_truk__truk__ekspeditur", "truk_gps_tetap__ekspeditur")
+        )
 
     @admin.display(description="Pengemudi", ordering="nama")
     def profil_pengemudi(self, obj):
@@ -342,11 +427,22 @@ class PengemudiAdmin(KhususAdministrator, PanelAdminMixin, admin.ModelAdmin):
     def nomor_hp_tampil(self, obj):
         return obj.nomor_hp or "—"
 
-    @admin.display(description="Login mobile")
+    @admin.display(description="Pelacakan / Login")
     def login_mobile(self, obj):
-        if getattr(obj, "akun_sopir", None) is None and not obj.email:
-            return "Belum diaktifkan"
-        return pil_status(obj.aktif and obj.ekspeditur.aktif)
+        punya_akun_hp = getattr(obj, "akun_sopir", None) is not None or bool(obj.email)
+        if punya_akun_hp:
+            return pil_status(obj.aktif and obj.ekspeditur.aktif)
+        pakai_unit_gps = (
+            obj.ekspeditur.sumber_gps == Ekspeditur.ModeGps.PERANGKAT
+            or any(
+                p.berakhir is None and p.truk.aktif and p.truk.pakai_gps_perangkat
+                for p in obj.penugasan_truk.all()
+            )
+            or any(t.aktif and t.pakai_gps_perangkat for t in obj.truk_gps_tetap.all())
+        )
+        if pakai_unit_gps:
+            return format_html('<span class="pil pil-staf">{}</span>', obj.ekspeditur.label_penyedia_gps)
+        return "Belum diaktifkan"
 
     @admin.display(description="Status", ordering="aktif")
     def status(self, obj):

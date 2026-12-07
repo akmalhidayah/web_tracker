@@ -28,6 +28,7 @@ def menu_master(context, ekspeditur_vendor=None):
         for label, nama_url, icon in (
             ("Pengemudi", "monitoring:master_pengemudi", "orang"),
             ("Nomor Lambung", "monitoring:master_nomor_lambung", "truk"),
+            ("Integrasi GPS", "monitoring:master_integrasi_gps", "rute"),
         ):
             url = reverse(nama_url)
             links.append({"label": label, "url": url, "icon": icon, "current": request.path.startswith(url)})
@@ -53,6 +54,7 @@ def menu_master(context, ekspeditur_vendor=None):
     match = request.resolver_match
     admin_route = (match.url_name or "") if match and match.namespace == "admin" else ""
     links = []
+    url_integrasi = reverse("monitoring:master_integrasi_gps")
     for app_label, model_name, label, icon in entries:
         model = models.get((app_label, model_name), {})
         destination = model.get("admin_url") or model.get("add_url")
@@ -62,6 +64,13 @@ def menu_master(context, ekspeditur_vendor=None):
                 model_name == "User" and admin_route.startswith("auth_group_")
             )
             links.append({"label": label, "url": destination, "current": current, "icon": icon})
+        if model_name == "Pengemudi":
+            links.append({
+                "label": "Integrasi GPS",
+                "url": url_integrasi,
+                "current": request.path.startswith(url_integrasi),
+                "icon": "rute",
+            })
     return links
 
 

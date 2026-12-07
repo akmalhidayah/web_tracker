@@ -255,9 +255,26 @@ def mulai_shift_sopir(akun, *, truk_id, instalasi, waktu_mulai=None, simulasi=Fa
 
     with transaction.atomic():
         pengemudi = Pengemudi.objects.select_for_update().get(pk=akun.pengemudi_id)
-        truk = truk_untuk_sopir(pengemudi).select_for_update().filter(pk=truk_id).first()
+        truk = (
+            truk_untuk_sopir(pengemudi)
+            .select_related("ekspeditur")
+            .select_for_update()
+            .filter(pk=truk_id)
+            .first()
+        )
         if truk is None:
             return None, "Truk ini tidak lagi ditugaskan kepada Anda.", 409
+
+        if (
+            truk.pakai_gps_perangkat
+            and truk.ekspeditur.gps_api_aktif
+            and truk.ekspeditur.kredensial_gps_lengkap
+        ):
+            return (
+                None,
+                "Unit ini sudah dipantau otomatis melalui alat GPS kendaraan. Anda tidak perlu memulai perekaman GPS dari HP.",
+                409,
+            )
 
         sesi_sopir = (
             SesiShift.objects.select_for_update()
@@ -966,7 +983,12 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
     vendor_qs = Ekspeditur.objects.filter(aktif=True).order_by("pk")
     unit_qs = (
         Truk.objects.filter(aktif=True, ekspeditur__aktif=True)
-        .select_related("ekspeditur", "status_terakhir__pengemudi", "status_terakhir__sesi")
+        .select_related(
+            "ekspeditur",
+            "pengemudi_tetap",
+            "status_terakhir__pengemudi",
+            "status_terakhir__sesi",
+        )
         .order_by("ekspeditur_id", "nomor")
     )
     if ekspeditur is not None:
@@ -1053,13 +1075,24 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
                 and st.lon is not None
             )
 
+        sopir_tetap = (
+            unit.pengemudi_tetap
+            if unit.pengemudi_tetap_id and unit.pengemudi_tetap and unit.pengemudi_tetap.aktif
+            else None
+        )
         sopir_acuan = (
             sesi_acuan.pengemudi
             if sesi_acuan is not None and sesi_acuan.pengemudi_id
-            else (st.pengemudi if st is not None and st.pengemudi else None)
+            else (st.pengemudi if st is not None and st.pengemudi else sopir_tetap)
         )
         nama_sopir = sopir_acuan.nama if sopir_acuan is not None else None
         foto_sopir = url_foto_pengemudi(sopir_acuan)
+        sumber_gps = (
+            "perangkat"
+            if (sesi_acuan is not None and sesi_acuan.kode.startswith("gps_"))
+            or unit.pakai_gps_perangkat
+            else "aplikasi"
+        )
         mulai_iso = localtime(sesi_acuan.mulai).isoformat() if sesi_acuan is not None else None
         selesai_iso = (
             localtime(sesi_acuan.selesai).isoformat()
@@ -1083,6 +1116,7 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
                 "selesaiSesi": selesai_iso,
                 "ritase": sesi_acuan.ritase if sesi_acuan is not None else None,
                 "kendala": kendala_unit,
+                "sumberGps": sumber_gps,
                 "nyata": True,
             }
         else:
@@ -1102,6 +1136,7 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
                 "mulaiSesi": mulai_iso,
                 "selesaiSesi": selesai_iso,
                 "kendala": kendala_unit,
+                "sumberGps": sumber_gps,
                 "nyata": True,
             }
         daftar_truk.append(item_truk)

@@ -49,6 +49,8 @@ if username and password:
         print(f"Superuser awal '{username}' berhasil dibuat.")
 PY
 
+python manage.py sinkron_gps_eksternal --loop --interval "${EXTERNAL_GPS_SYNC_SECONDS:-15}" &
+
 exec gunicorn config.wsgi:application \
   --bind 0.0.0.0:8000 \
   --worker-class gthread \

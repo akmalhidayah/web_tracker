@@ -19,6 +19,7 @@ from .views import (
     ekspor_laporan_armada,
     form_master_vendor,
     foto_pengemudi,
+    integrasi_gps_master,
     jejak_truk_aktif,
     laporan,
     laporan_armada,
@@ -61,6 +62,7 @@ urlpatterns = [
     path("data-master/nomor-lambung/", master_vendor, {"jenis": "nomor_lambung"}, name="master_nomor_lambung"),
     path("data-master/nomor-lambung/tambah/", form_master_vendor, {"jenis": "nomor_lambung"}, name="master_nomor_lambung_tambah"),
     path("data-master/nomor-lambung/<int:pk>/ubah/", form_master_vendor, {"jenis": "nomor_lambung"}, name="master_nomor_lambung_ubah"),
+    path("data-master/integrasi-gps/", integrasi_gps_master, name="master_integrasi_gps"),
     path("profil/", profil, name="profil"),
     path("profil/ganti-sandi/", GantiSandi.as_view(), name="ganti_sandi"),
 ]

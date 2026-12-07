@@ -10,6 +10,7 @@ from django.utils import timezone
 from .akun import ekspeditur_akun
 from .akun_sopir import nomor_hp_login, truk_untuk_sopir
 from .foto_profil import BATAS_FOTO_PROFIL, PESAN_FOTO_PROFIL, normalisasi_foto_profil
+from .integrasi_gps import KesalahanIntegrasiGps, validasi_url_gps_eksternal
 from .models import AkunSopir, Ekspeditur, Pengemudi, Truk
 
 
@@ -54,7 +55,8 @@ class PenggunaUbahForm(AksesPenggunaForm, UserChangeForm):
 
 class PilihanNomorLambung(forms.ModelMultipleChoiceField):
     def label_from_instance(self, truk):
-        return f"{truk.nomor} · {truk.ekspeditur.nama_singkat}"
+        sumber = " · GPS Kendaraan" if truk.pakai_gps_perangkat else ""
+        return f"{truk.nomor} · {truk.ekspeditur.nama_singkat}{sumber}"
 
 
 class InputFotoProfil(forms.FileInput):
@@ -79,13 +81,16 @@ class PengemudiForm(forms.ModelForm):
         r"\A[0-9]{6}\Z", label="PIN baru", required=False, min_length=6, max_length=6,
         widget=forms.PasswordInput(attrs={"inputmode": "numeric", "autocomplete": "new-password"}),
         error_messages={"invalid": "PIN harus tepat enam digit angka."},
-        help_text="Isi untuk mengaktifkan login mobile atau mereset PIN. Reset mengakhiri sesi login sebelumnya.",
+        help_text=(
+            "6 digit angka untuk mengaktifkan atau mereset login aplikasi Tracker Go. "
+            "Kosongkan bila pengemudi hanya mengoperasikan unit ber-GPS kendaraan."
+        ),
     )
     truk_ditugaskan = PilihanNomorLambung(
         queryset=Truk.objects.filter(aktif=True, ekspeditur__aktif=True).select_related("ekspeditur"),
         required=False, label="Truk yang ditugaskan",
         widget=FilteredSelectMultiple("nomor lambung", is_stacked=False),
-        help_text="Cari dan pilih beberapa nomor lambung dari Ekspeditur pengemudi.",
+        help_text="Pilih nomor lambung yang ditugaskan ke pengemudi ini (baik untuk aplikasi HP maupun unit GPS kendaraan).",
     )
 
     class Meta:
@@ -94,6 +99,9 @@ class PengemudiForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["nomor_hp"].help_text = (
+            "Wajib bila memakai login PIN aplikasi HP. Opsional untuk pengemudi unit ber-GPS kendaraan."
+        )
         if self.instance.pk:
             self.fields["foto_baru"].widget.foto = self.instance.foto_profil
             self.initial.setdefault("truk_ditugaskan", truk_untuk_sopir(self.instance).values_list("pk", flat=True))
@@ -142,7 +150,10 @@ class PengemudiForm(forms.ModelForm):
 
 class PilihanNomorLambungVendor(forms.ModelMultipleChoiceField):
     def label_from_instance(self, truk):
-        return truk.nomor if truk.aktif else f"{truk.nomor} (Nonaktif)"
+        label = truk.nomor if truk.aktif else f"{truk.nomor} (Nonaktif)"
+        if truk.pakai_gps_perangkat:
+            label = f"{label} · GPS Kendaraan"
+        return label
 
 
 class PengemudiVendorForm(PengemudiForm):
@@ -151,7 +162,7 @@ class PengemudiVendorForm(PengemudiForm):
         widget=forms.CheckboxSelectMultiple,
         required=False,
         label="Nomor lambung yang ditugaskan",
-        help_text="Pilih nomor lambung yang boleh digunakan pengemudi di aplikasi sopir.",
+        help_text="Pilih nomor lambung yang dioperasikan pengemudi ini (aplikasi Tracker Go maupun unit ber-GPS kendaraan).",
     )
 
     class Meta(PengemudiForm.Meta):
@@ -160,7 +171,7 @@ class PengemudiVendorForm(PengemudiForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        truk = Truk.objects.filter(ekspeditur_id=self.instance.ekspeditur_id)
+        truk = Truk.objects.filter(ekspeditur_id=self.instance.ekspeditur_id).select_related("ekspeditur")
         if self.instance.pk:
             penugasan = self.instance.penugasan_truk.filter(berakhir__isnull=True).values("truk_id")
             self.initial["truk_ditugaskan"] = truk.filter(pk__in=penugasan).values_list("pk", flat=True)
@@ -170,16 +181,208 @@ class PengemudiVendorForm(PengemudiForm):
         self.fields["truk_ditugaskan"].queryset = truk
 
 
-class TrukVendorForm(forms.ModelForm):
+class TrukAdminForm(forms.ModelForm):
     class Meta:
         model = Truk
-        fields = ("nomor", "plat", "kapasitas", "aktif")
+        fields = (
+            "nomor",
+            "ekspeditur",
+            "plat",
+            "kapasitas",
+            "sumber_gps",
+            "id_gps_eksternal",
+            "pengemudi_tetap",
+            "aktif",
+        )
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["sumber_gps"].required = False
+        self.fields["id_gps_eksternal"].help_text = (
+            "Opsional. Kosongkan bila unit di platform GPS terdaftar dengan Nomor Polisi atau Nomor Lambung yang sama."
+        )
+        self.fields["pengemudi_tetap"].help_text = (
+            "Opsional. Pengemudi yang tercatat otomatis saat alat GPS kendaraan mulai bergerak."
+        )
+        self.fields["pengemudi_tetap"].empty_label = "— Otomatis / dari penugasan pengemudi —"
+        qs_sopir = Pengemudi.objects.select_related("ekspeditur").order_by("ekspeditur__nama_singkat", "nama")
+        eksp_id = self.instance.ekspeditur_id
+        if self.is_bound:
+            mentah = self.data.get(self.add_prefix("ekspeditur"))
+            if mentah and str(mentah).isdigit():
+                eksp_id = int(mentah)
+        if eksp_id:
+            saring = Q(aktif=True, ekspeditur_id=eksp_id)
+            if self.instance.pengemudi_tetap_id:
+                saring |= Q(pk=self.instance.pengemudi_tetap_id)
+            self.fields["pengemudi_tetap"].queryset = qs_sopir.filter(saring)
+        else:
+            self.fields["pengemudi_tetap"].queryset = qs_sopir.filter(aktif=True)
+
+    def clean_sumber_gps(self):
+        return self.cleaned_data.get("sumber_gps") or Truk.SumberGps.IKUTI
+
+    def clean(self):
+        data = super().clean()
+        ekspeditur = data.get("ekspeditur") or (self.instance.ekspeditur if self.instance.ekspeditur_id else None)
+        pengemudi_tetap = data.get("pengemudi_tetap")
+        if ekspeditur and pengemudi_tetap and pengemudi_tetap.ekspeditur_id != ekspeditur.pk:
+            self.add_error("pengemudi_tetap", "Pilih pengemudi dari Ekspeditur yang sama dengan truk ini.")
+        return data
+
+
+class TrukVendorForm(TrukAdminForm):
+    class Meta(TrukAdminForm.Meta):
+        fields = (
+            "nomor",
+            "plat",
+            "kapasitas",
+            "sumber_gps",
+            "id_gps_eksternal",
+            "pengemudi_tetap",
+            "aktif",
+        )
 
     def clean_nomor(self):
         nomor = self.cleaned_data["nomor"]
         if Truk.objects.filter(nomor__iexact=nomor).exclude(pk=self.instance.pk).exists():
             raise forms.ValidationError("Nomor lambung ini sudah terdaftar.")
         return nomor
+
+
+class IntegrasiGpsForm(forms.ModelForm):
+    token_api_baru = forms.CharField(
+        label="API Token",
+        required=False,
+        max_length=512,
+        strip=True,
+        widget=forms.PasswordInput(
+            render_value=False,
+            attrs={"autocomplete": "new-password", "placeholder": "Masukkan API Token dari penyedia GPS"},
+        ),
+    )
+    password_api_baru = forms.CharField(
+        label="Password API / Sub-User",
+        required=False,
+        max_length=255,
+        strip=False,
+        widget=forms.PasswordInput(
+            render_value=False,
+            attrs={"autocomplete": "new-password", "placeholder": "Isi bila memakai metode Akun Sub-User"},
+        ),
+    )
+    token_webhook_baru = forms.CharField(
+        label="Token Rahasia Webhook Push",
+        required=False,
+        max_length=128,
+        strip=True,
+        widget=forms.PasswordInput(
+            render_value=False,
+            attrs={"autocomplete": "new-password", "placeholder": "Opsional — untuk mode Push Webhook"},
+        ),
+    )
+
+    class Meta:
+        model = Ekspeditur
+        fields = (
+            "sumber_gps",
+            "gps_penyedia",
+            "gps_mode_auth",
+            "gps_api_url",
+            "token_api_baru",
+            "gps_api_username",
+            "password_api_baru",
+            "token_webhook_baru",
+            "gps_api_aktif",
+        )
+        widgets = {
+            "gps_penyedia": forms.TextInput(attrs={"placeholder": "Contoh: EasyGo, McEasy, Cartrack"}),
+            "gps_api_url": forms.URLInput(attrs={"placeholder": "https://.../api/.../LastPosition"}),
+            "gps_api_username": forms.TextInput(attrs={"autocomplete": "off", "placeholder": "Opsional (khusus mode Sub-User)"}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["sumber_gps"].help_text = (
+            "Sumber pelacakan utama untuk armada ekspeditur ini (masih bisa diatur berbeda per truk bila armada campuran)."
+        )
+        self.fields["gps_penyedia"].help_text = "Opsional. Nama layanan GPS armada yang dipakai vendor."
+        self.fields["gps_api_url"].help_text = (
+            "Alamat HTTPS endpoint posisi kendaraan terkini (REST JSON) dari platform GPS vendor."
+        )
+        self.fields["gps_api_aktif"].help_text = (
+            "Aktifkan setelah URL Endpoint dan Token API diisi agar posisi unit ditarik otomatis setiap 15 detik."
+        )
+        inst = self.instance
+        self.fields["token_api_baru"].help_text = (
+            "Token API sudah tersimpan aman. Kosongkan bila tidak ingin mengganti token."
+            if inst and inst.pk and inst.gps_api_token
+            else "Tempelkan API Token resmi dari platform GPS kendaraan. Disimpan tersembunyi."
+        )
+        self.fields["password_api_baru"].help_text = (
+            "Password Sub-User sudah tersimpan. Kosongkan bila tidak ingin mengganti."
+            if inst and inst.pk and inst.gps_api_password
+            else "Hanya diperlukan bila memilih metode Akun Sub-User (Username & Password)."
+        )
+        self.fields["token_webhook_baru"].help_text = (
+            "Token Webhook sudah tersimpan. Kosongkan bila tidak ingin mengganti."
+            if inst and inst.pk and inst.gps_webhook_secret
+            else "Opsional. Isi bila server GPS vendor mendorong (push) data langsung ke URL Webhook."
+        )
+
+    def clean_gps_api_url(self):
+        url = (self.cleaned_data.get("gps_api_url") or "").strip()
+        if not url:
+            return ""
+        try:
+            return validasi_url_gps_eksternal(url)
+        except KesalahanIntegrasiGps as err:
+            raise forms.ValidationError(str(err)) from err
+
+    def clean(self):
+        data = super().clean()
+        aktif = bool(data.get("gps_api_aktif"))
+        mode_auth = data.get("gps_mode_auth") or Ekspeditur.MetodeAuthGps.TOKEN
+        url = (data.get("gps_api_url") or "").strip()
+        token_ada = bool(data.get("token_api_baru") or (self.instance.pk and self.instance.gps_api_token))
+        user_ada = bool((data.get("gps_api_username") or "").strip())
+        pass_ada = bool(data.get("password_api_baru") or (self.instance.pk and self.instance.gps_api_password))
+
+        if aktif:
+            if not url and "gps_api_url" not in self.errors:
+                self.add_error("gps_api_url", "Isi URL Endpoint API Posisi sebelum mengaktifkan sinkronisasi otomatis.")
+            if mode_auth == Ekspeditur.MetodeAuthGps.AKUN:
+                if not user_ada:
+                    self.add_error("gps_api_username", "Isi Username API / Sub-User untuk metode autentikasi ini.")
+                if not pass_ada:
+                    self.add_error("password_api_baru", "Isi Password API / Sub-User sebelum mengaktifkan sinkronisasi.")
+            elif not token_ada:
+                self.add_error("token_api_baru", "Masukkan API Token terlebih dahulu sebelum mengaktifkan sinkronisasi otomatis.")
+        return data
+
+    def save(self, commit=True):
+        ekspeditur = super().save(commit=False)
+        if self.cleaned_data.get("token_api_baru"):
+            ekspeditur.gps_api_token = self.cleaned_data["token_api_baru"].strip()
+        if self.cleaned_data.get("password_api_baru"):
+            ekspeditur.gps_api_password = self.cleaned_data["password_api_baru"]
+        if self.cleaned_data.get("token_webhook_baru"):
+            ekspeditur.gps_webhook_secret = self.cleaned_data["token_webhook_baru"].strip()
+        if commit:
+            ekspeditur.save()
+        return ekspeditur
+
+
+class EkspediturAdminForm(IntegrasiGpsForm):
+    class Meta(IntegrasiGpsForm.Meta):
+        fields = (
+            "nama",
+            "nama_singkat",
+            "kode",
+            "warna",
+            "aktif",
+            *IntegrasiGpsForm.Meta.fields,
+        )
 
 
 class MasukForm(AuthenticationForm):

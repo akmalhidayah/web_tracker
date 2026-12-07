@@ -1,4 +1,5 @@
 import json
+from secrets import token_hex
 import time
 
 from django.contrib import messages
@@ -13,7 +14,9 @@ from django.http import Http404, HttpResponse, JsonResponse, StreamingHttpRespon
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse, reverse_lazy
 from django.utils import timezone
+from django.utils.crypto import constant_time_compare
 from django.views.decorators.cache import never_cache
+from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_http_methods
 
@@ -22,7 +25,14 @@ from .akun_sopir import simpan_akun_dan_penugasan_sopir
 from .cuaca import ambil_cuaca_koridor_tonasa
 from .google_auth import google_web_tersedia
 
-from .forms import BuatLaporanForm, PengemudiVendorForm, ProfilForm, TrukVendorForm
+from .forms import BuatLaporanForm, IntegrasiGpsForm, PengemudiVendorForm, ProfilForm, TrukVendorForm
+from .integrasi_gps import (
+    KesalahanIntegrasiGps,
+    proses_bacaan_gps_eksternal,
+    sinkronkan_gps_ekspeditur,
+    tes_koneksi_gps_eksternal,
+    urai_daftar_posisi_gps,
+)
 from .ekspor_excel import (
     JENIS_KENDALA_LAPANGAN,
     analitik_cycle_time,
@@ -89,17 +99,46 @@ def master_vendor(request, jenis):
     if daftar_pengemudi:
         penugasan = PenugasanTruk.objects.filter(
             berakhir__isnull=True, truk__ekspeditur=ekspeditur, truk__aktif=True,
-        ).select_related("truk").order_by("truk__nomor")
-        data = Pengemudi.objects.filter(
-            Q(nama__icontains=cari) | Q(nomor_hp__icontains=cari) | Q(email__icontains=cari),
-            ekspeditur=ekspeditur,
-        ).order_by("nama", "pk").prefetch_related(
-            Prefetch("penugasan_truk", queryset=penugasan, to_attr="penugasan_aktif")
+        ).select_related("truk", "truk__ekspeditur").order_by("truk__nomor")
+        truk_tetap = Truk.objects.filter(
+            ekspeditur=ekspeditur, aktif=True,
+        ).select_related("ekspeditur").order_by("nomor")
+        data = (
+            Pengemudi.objects.filter(
+                Q(nama__icontains=cari) | Q(nomor_hp__icontains=cari) | Q(email__icontains=cari),
+                ekspeditur=ekspeditur,
+            )
+            .select_related("ekspeditur", "akun_sopir")
+            .order_by("nama", "pk")
+            .prefetch_related(
+                Prefetch("penugasan_truk", queryset=penugasan, to_attr="penugasan_aktif"),
+                Prefetch("truk_gps_tetap", queryset=truk_tetap, to_attr="truk_tetap_aktif"),
+            )
         )
     else:
-        data = Truk.objects.filter(
-            Q(nomor__icontains=cari) | Q(plat__icontains=cari), ekspeditur=ekspeditur,
+        data = (
+            Truk.objects.filter(
+                Q(nomor__icontains=cari)
+                | Q(plat__icontains=cari)
+                | Q(id_gps_eksternal__icontains=cari)
+                | Q(pengemudi_tetap__nama__icontains=cari),
+                ekspeditur=ekspeditur,
+            )
+            .select_related("ekspeditur", "pengemudi_tetap")
+            .order_by("nomor")
         )
+
+    halaman = Paginator(data, 25).get_page(request.GET.get("page"))
+    if daftar_pengemudi:
+        for item in halaman.object_list:
+            item.punya_login_aplikasi = (
+                getattr(item, "akun_sopir", None) is not None or bool(item.email)
+            )
+            item.pakai_unit_gps = (
+                ekspeditur.sumber_gps == Ekspeditur.ModeGps.PERANGKAT
+                or any(p.truk.pakai_gps_perangkat for p in item.penugasan_aktif)
+                or any(t.pakai_gps_perangkat for t in item.truk_tetap_aktif)
+            )
 
     return render(request, "monitoring/master_vendor.html", {
         "ekspeditur": ekspeditur,
@@ -107,9 +146,10 @@ def master_vendor(request, jenis):
         "ikon": "orang" if daftar_pengemudi else "truk",
         "daftar_pengemudi": daftar_pengemudi,
         "alamat_tambah": reverse(f"monitoring:master_{jenis}_tambah"),
+        "alamat_integrasi_gps": reverse("monitoring:master_integrasi_gps"),
         "nama_url_ubah": f"monitoring:master_{jenis}_ubah",
         "cari": cari,
-        "halaman": Paginator(data, 25).get_page(request.GET.get("page")),
+        "halaman": halaman,
     })
 
 
@@ -172,6 +212,221 @@ def form_master_vendor(request, jenis, pk=None):
         "form": form,
         "alamat_daftar": reverse(nama_url_daftar),
     })
+
+
+def _ekspeditur_integrasi_gps(request):
+    ekspeditur_vendor = _cakupan_dashboard(request.user)
+    if ekspeditur_vendor is not None:
+        return ekspeditur_vendor, []
+    daftar_ekspeditur = list(Ekspeditur.objects.filter(aktif=True).order_by("nama_singkat"))
+    if not daftar_ekspeditur:
+        daftar_ekspeditur = list(Ekspeditur.objects.order_by("nama_singkat"))
+    if not daftar_ekspeditur:
+        return None, []
+    kode_diminta = (request.GET.get("ekspeditur") or "").strip()
+    terpilih = next((e for e in daftar_ekspeditur if e.kode == kode_diminta), None)
+    if terpilih is None:
+        terpilih = next(
+            (
+                e
+                for e in daftar_ekspeditur
+                if e.sumber_gps == Ekspeditur.ModeGps.PERANGKAT or e.gps_api_aktif
+            ),
+            daftar_ekspeditur[0],
+        )
+    return terpilih, daftar_ekspeditur
+
+
+@never_cache
+@sensitive_post_parameters("token_api_baru", "password_api_baru", "token_webhook_baru")
+@login_required
+@require_http_methods(["GET", "HEAD", "POST"])
+def integrasi_gps_master(request):
+    ekspeditur, daftar_ekspeditur = _ekspeditur_integrasi_gps(request)
+    is_vendor = not request.user.is_superuser
+    if ekspeditur is None:
+        messages.info(request, "Tambahkan data Ekspeditur terlebih dahulu sebelum mengatur Integrasi GPS.")
+        return redirect("admin:monitoring_ekspeditur_changelist")
+
+    url_halaman = reverse("monitoring:master_integrasi_gps")
+    if not is_vendor:
+        url_halaman = f"{url_halaman}?ekspeditur={ekspeditur.kode}"
+
+    aksi = (request.POST.get("aksi") or "simpan").strip() if request.method == "POST" else ""
+    form = IntegrasiGpsForm(
+        request.POST if (request.method == "POST" and aksi == "simpan") else None,
+        instance=ekspeditur,
+    )
+
+    if request.method == "POST":
+        if aksi == "simpan":
+            if form.is_valid():
+                with transaction.atomic():
+                    form.save()
+                messages.success(
+                    request,
+                    f"Pengaturan Integrasi GPS untuk {ekspeditur.nama_singkat} berhasil disimpan.",
+                )
+                return redirect(url_halaman)
+        elif aksi == "buat_webhook":
+            token_baru = f"whk_{token_hex(20)}"
+            Ekspeditur.objects.filter(pk=ekspeditur.pk).update(gps_webhook_secret=token_baru)
+            messages.success(
+                request,
+                f"Token Webhook Push baru dibuat: {token_baru} — salin sekarang ke pengaturan push penyedia GPS.",
+            )
+            return redirect(url_halaman)
+        elif aksi == "tes":
+            try:
+                hasil = tes_koneksi_gps_eksternal(ekspeditur)
+                contoh = ", ".join(hasil["contoh_unit"][:5])
+                info_contoh = f" Contoh unit: {contoh}." if contoh else ""
+                messages.success(request, f"{hasil['pesan']}{info_contoh}")
+            except KesalahanIntegrasiGps as err:
+                messages.error(request, f"Tes koneksi API GPS belum berhasil: {err}")
+            return redirect(url_halaman)
+        elif aksi == "sinkron":
+            try:
+                hasil = sinkronkan_gps_ekspeditur(ekspeditur)
+                messages.success(request, str(hasil["pesan"]))
+            except KesalahanIntegrasiGps as err:
+                messages.error(request, f"Sinkronisasi GPS gagal: {err}")
+            return redirect(url_halaman)
+
+    penugasan_aktif = (
+        PenugasanTruk.objects.filter(
+            berakhir__isnull=True,
+            pengemudi__aktif=True,
+            pengemudi__ekspeditur=ekspeditur,
+        )
+        .select_related("pengemudi")
+        .order_by("mulai")
+    )
+    daftar_truk = list(
+        Truk.objects.filter(ekspeditur=ekspeditur)
+        .select_related("ekspeditur", "pengemudi_tetap", "status_terakhir")
+        .prefetch_related(Prefetch("penugasan", queryset=penugasan_aktif, to_attr="penugasan_aktif"))
+        .order_by("-aktif", "nomor")
+    )
+    baris_truk = []
+    for truk in daftar_truk:
+        sopir_utama = None
+        sumber_sopir = ""
+        if truk.pengemudi_tetap_id and truk.pengemudi_tetap and truk.pengemudi_tetap.aktif:
+            sopir_utama = truk.pengemudi_tetap.nama
+            sumber_sopir = "Pengemudi tetap"
+        elif truk.penugasan_aktif:
+            sopir_utama = truk.penugasan_aktif[0].pengemudi.nama
+            sumber_sopir = "Penugasan pengemudi"
+
+        id_pencocokan = truk.id_gps_eksternal.strip() or truk.plat.strip() or truk.nomor
+        asal_id = (
+            "ID Alat khusus"
+            if truk.id_gps_eksternal.strip()
+            else ("Nomor Polisi" if truk.plat.strip() else "Nomor Lambung")
+        )
+        url_ubah_truk = (
+            reverse("monitoring:master_nomor_lambung_ubah", args=[truk.pk])
+            if is_vendor
+            else reverse("admin:monitoring_truk_change", args=[truk.pk])
+        )
+        st = getattr(truk, "status_terakhir", None)
+        baris_truk.append(
+            {
+                "truk": truk,
+                "pakai_perangkat": truk.pakai_gps_perangkat,
+                "id_pencocokan": id_pencocokan,
+                "asal_id": asal_id,
+                "sopir_utama": sopir_utama,
+                "sumber_sopir": sumber_sopir,
+                "waktu_gps": st.waktu_gps if st is not None else None,
+                "url_ubah": url_ubah_truk,
+            }
+        )
+
+    url_webhook = request.build_absolute_uri(
+        reverse("api_webhook_gps_eksternal", kwargs={"kode_ekspeditur": ekspeditur.kode})
+    )
+    url_kelola_pengemudi = (
+        reverse("monitoring:master_pengemudi")
+        if is_vendor
+        else f"{reverse('admin:monitoring_pengemudi_changelist')}?ekspeditur__id__exact={ekspeditur.pk}"
+    )
+    url_kelola_truk = (
+        reverse("monitoring:master_nomor_lambung")
+        if is_vendor
+        else f"{reverse('admin:monitoring_truk_changelist')}?ekspeditur__id__exact={ekspeditur.pk}"
+    )
+
+    return render(
+        request,
+        "monitoring/integrasi_gps.html",
+        {
+            "ekspeditur": ekspeditur if is_vendor else None,
+            "ekspeditur_target": ekspeditur,
+            "daftar_ekspeditur": daftar_ekspeditur,
+            "url_halaman": url_halaman,
+            "form": form,
+            "baris_truk": baris_truk,
+            "jumlah_unit_gps": sum(1 for b in baris_truk if b["truk"].aktif and b["pakai_perangkat"]),
+            "jumlah_unit_aplikasi": sum(1 for b in baris_truk if b["truk"].aktif and not b["pakai_perangkat"]),
+            "url_webhook": url_webhook,
+            "url_kelola_pengemudi": url_kelola_pengemudi,
+            "url_kelola_truk": url_kelola_truk,
+        },
+    )
+
+
+def _ambil_token_webhook_request(request) -> str:
+    for header in ("HTTP_X_GPS_TOKEN", "HTTP_TOKEN"):
+        nilai = (request.META.get(header) or "").strip()
+        if nilai:
+            return nilai
+    auth = (request.META.get("HTTP_AUTHORIZATION") or "").strip()
+    if auth.lower().startswith("bearer "):
+        return auth[7:].strip()
+    return ""
+
+
+@csrf_exempt
+@never_cache
+@require_http_methods(["POST"])
+def terima_webhook_gps_eksternal(request, kode_ekspeditur):
+    if len(request.body) > 1_048_576:
+        return JsonResponse({"ok": False, "detail": "Ukuran payload melebihi batas 1 MB."}, status=413)
+
+    ekspeditur = Ekspeditur.objects.filter(kode=kode_ekspeditur, aktif=True).first()
+    if ekspeditur is None:
+        return JsonResponse({"ok": False, "detail": "Ekspeditur tidak ditemukan."}, status=404)
+
+    rahasia = (ekspeditur.gps_webhook_secret or "").strip()
+    if not rahasia:
+        return JsonResponse(
+            {"ok": False, "detail": "Webhook push belum diaktifkan untuk ekspeditur ini."},
+            status=403,
+        )
+
+    token_masuk = _ambil_token_webhook_request(request)
+    if not token_masuk or not constant_time_compare(token_masuk, rahasia):
+        return JsonResponse({"ok": False, "detail": "Token autentikasi webhook tidak valid."}, status=401)
+
+    try:
+        payload = json.loads(request.body.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError):
+        return JsonResponse({"ok": False, "detail": "Payload wajib berupa JSON yang valid."}, status=400)
+
+    sekarang = timezone.now()
+    daftar_bacaan = urai_daftar_posisi_gps(payload, sekarang=sekarang)
+    ringkasan = proses_bacaan_gps_eksternal(ekspeditur, daftar_bacaan, sekarang=sekarang)
+    status_teks = (
+        f"Webhook · {ringkasan['terbaca_api']} unit diterima, "
+        f"{ringkasan['unit_cocok']} cocok, {ringkasan['titik_disimpan']} titik disimpan."
+    )
+    Ekspeditur.objects.filter(pk=ekspeditur.pk).update(
+        gps_sinkron_terakhir=sekarang,
+        gps_status_terakhir=status_teks[:255],
+    )
+    return JsonResponse({"ok": True, **ringkasan})
 
 
 @never_cache

@@ -19,6 +19,7 @@ from monitoring.api_sopir import (
     TukarTiketGoogleSopirPwa,
     UbahPinSopir,
 )
+from monitoring.views import terima_webhook_gps_eksternal
 
 
 urlpatterns = [
@@ -40,4 +41,14 @@ urlpatterns = [
     path("api/v1/driver/shifts/stop/", SelesaiShiftSopir.as_view(), name="api_selesai_shift_sopir"),
     path("api/v1/tracks/", TerimaTitikGps.as_view(), name="api_kirim_titik_sopir"),
     path("api/v1/tracks", TerimaTitikGps.as_view(), name="api_kirim_titik_sopir_tanpa_garis"),
+    path(
+        "api/v1/integrations/gps/push/<slug:kode_ekspeditur>/",
+        terima_webhook_gps_eksternal,
+        name="api_webhook_gps_eksternal",
+    ),
+    path(
+        "api/v1/integrations/gps/push/<slug:kode_ekspeditur>",
+        terima_webhook_gps_eksternal,
+        name="api_webhook_gps_eksternal_tanpa_garis",
+    ),
 ]
