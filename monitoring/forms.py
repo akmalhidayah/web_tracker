@@ -104,7 +104,7 @@ class PemilihTrukWidget(forms.CheckboxSelectMultiple):
                     "ekspeditur_id": str(truk.ekspeditur_id),
                     "ekspeditur_nama": truk.ekspeditur.nama_singkat,
                     "ekspeditur_warna": truk.ekspeditur.warna,
-                    "pakai_gps": truk.pakai_gps_perangkat,
+                    "pakai_gps": False if kunci_ekspeditur else truk.pakai_gps_perangkat,
                     "aktif": truk.aktif,
                     "kata_cari": f"{truk.nomor} {truk.plat} {truk.ekspeditur.nama_singkat}".lower(),
                 }
@@ -269,10 +269,7 @@ class PengemudiForm(forms.ModelForm):
 
 class PilihanNomorLambungVendor(forms.ModelMultipleChoiceField):
     def label_from_instance(self, truk):
-        label = truk.nomor if truk.aktif else f"{truk.nomor} (Nonaktif)"
-        if truk.pakai_gps_perangkat:
-            label = f"{label} · GPS Kendaraan"
-        return label
+        return truk.nomor if truk.aktif else f"{truk.nomor} (Nonaktif)"
 
 
 class PengemudiVendorForm(PengemudiForm):
@@ -281,7 +278,7 @@ class PengemudiVendorForm(PengemudiForm):
         widget=PemilihTrukWidget(),
         required=False,
         label="Nomor lambung yang ditugaskan",
-        help_text="Klik kartu nomor lambung yang dioperasikan pengemudi ini.",
+        help_text="Klik kartu nomor lambung yang ditugaskan ke pengemudi ini.",
     )
 
     class Meta(PengemudiForm.Meta):
@@ -290,6 +287,10 @@ class PengemudiVendorForm(PengemudiForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
+        self.fields["nomor_hp"].help_text = "Masukkan nomor HP aktif pengemudi (08 atau +62)."
+        self.fields["pin_baru"].help_text = (
+            "6 digit angka untuk mengaktifkan login aplikasi sopir atau mereset PIN."
+        )
         truk = Truk.objects.filter(ekspeditur_id=self.instance.ekspeditur_id).select_related("ekspeditur").order_by("nomor")
         if self.instance.pk:
             penugasan = self.instance.penugasan_truk.filter(berakhir__isnull=True).values("truk_id")
@@ -381,17 +382,14 @@ class TrukAdminForm(forms.ModelForm):
         return data
 
 
-class TrukVendorForm(TrukAdminForm):
-    class Meta(TrukAdminForm.Meta):
-        fields = (
-            "nomor",
-            "plat",
-            "kapasitas",
-            "sumber_gps",
-            "id_gps_eksternal",
-            "pengemudi_tetap",
-            "aktif",
-        )
+class TrukVendorForm(forms.ModelForm):
+    class Meta:
+        model = Truk
+        fields = ("nomor", "plat", "kapasitas", "aktif")
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.label_suffix = ""
 
     def clean_nomor(self):
         nomor = self.cleaned_data["nomor"]

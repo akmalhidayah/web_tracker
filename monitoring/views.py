@@ -99,46 +99,25 @@ def master_vendor(request, jenis):
     if daftar_pengemudi:
         penugasan = PenugasanTruk.objects.filter(
             berakhir__isnull=True, truk__ekspeditur=ekspeditur, truk__aktif=True,
-        ).select_related("truk", "truk__ekspeditur").order_by("truk__nomor")
-        truk_tetap = Truk.objects.filter(
-            ekspeditur=ekspeditur, aktif=True,
-        ).select_related("ekspeditur").order_by("nomor")
+        ).select_related("truk").order_by("truk__nomor")
         data = (
             Pengemudi.objects.filter(
                 Q(nama__icontains=cari) | Q(nomor_hp__icontains=cari) | Q(email__icontains=cari),
                 ekspeditur=ekspeditur,
             )
-            .select_related("ekspeditur", "akun_sopir")
             .order_by("nama", "pk")
             .prefetch_related(
                 Prefetch("penugasan_truk", queryset=penugasan, to_attr="penugasan_aktif"),
-                Prefetch("truk_gps_tetap", queryset=truk_tetap, to_attr="truk_tetap_aktif"),
             )
         )
     else:
         data = (
             Truk.objects.filter(
-                Q(nomor__icontains=cari)
-                | Q(plat__icontains=cari)
-                | Q(id_gps_eksternal__icontains=cari)
-                | Q(pengemudi_tetap__nama__icontains=cari),
+                Q(nomor__icontains=cari) | Q(plat__icontains=cari),
                 ekspeditur=ekspeditur,
             )
-            .select_related("ekspeditur", "pengemudi_tetap")
             .order_by("nomor")
         )
-
-    halaman = Paginator(data, 25).get_page(request.GET.get("page"))
-    if daftar_pengemudi:
-        for item in halaman.object_list:
-            item.punya_login_aplikasi = (
-                getattr(item, "akun_sopir", None) is not None or bool(item.email)
-            )
-            item.pakai_unit_gps = (
-                ekspeditur.sumber_gps == Ekspeditur.ModeGps.PERANGKAT
-                or any(p.truk.pakai_gps_perangkat for p in item.penugasan_aktif)
-                or any(t.pakai_gps_perangkat for t in item.truk_tetap_aktif)
-            )
 
     return render(request, "monitoring/master_vendor.html", {
         "ekspeditur": ekspeditur,
@@ -146,10 +125,9 @@ def master_vendor(request, jenis):
         "ikon": "orang" if daftar_pengemudi else "truk",
         "daftar_pengemudi": daftar_pengemudi,
         "alamat_tambah": reverse(f"monitoring:master_{jenis}_tambah"),
-        "alamat_integrasi_gps": reverse("monitoring:master_integrasi_gps"),
         "nama_url_ubah": f"monitoring:master_{jenis}_ubah",
         "cari": cari,
-        "halaman": halaman,
+        "halaman": Paginator(data, 25).get_page(request.GET.get("page")),
     })
 
 
@@ -215,9 +193,8 @@ def form_master_vendor(request, jenis, pk=None):
 
 
 def _ekspeditur_integrasi_gps(request):
-    ekspeditur_vendor = _cakupan_dashboard(request.user)
-    if ekspeditur_vendor is not None:
-        return ekspeditur_vendor, []
+    if not request.user.is_superuser:
+        raise PermissionDenied("Menu Integrasi GPS hanya tersedia untuk Administrator.")
     daftar_ekspeditur = list(Ekspeditur.objects.filter(aktif=True).order_by("nama_singkat"))
     if not daftar_ekspeditur:
         daftar_ekspeditur = list(Ekspeditur.objects.order_by("nama_singkat"))
@@ -243,14 +220,11 @@ def _ekspeditur_integrasi_gps(request):
 @require_http_methods(["GET", "HEAD", "POST"])
 def integrasi_gps_master(request):
     ekspeditur, daftar_ekspeditur = _ekspeditur_integrasi_gps(request)
-    is_vendor = not request.user.is_superuser
     if ekspeditur is None:
         messages.info(request, "Tambahkan data Ekspeditur terlebih dahulu sebelum mengatur Integrasi GPS.")
         return redirect("admin:monitoring_ekspeditur_changelist")
 
-    url_halaman = reverse("monitoring:master_integrasi_gps")
-    if not is_vendor:
-        url_halaman = f"{url_halaman}?ekspeditur={ekspeditur.kode}"
+    url_halaman = f"{reverse('monitoring:master_integrasi_gps')}?ekspeditur={ekspeditur.kode}"
 
     aksi = (request.POST.get("aksi") or "simpan").strip() if request.method == "POST" else ""
     form = IntegrasiGpsForm(
@@ -325,11 +299,7 @@ def integrasi_gps_master(request):
             if truk.id_gps_eksternal.strip()
             else ("Nomor Polisi" if truk.plat.strip() else "Nomor Lambung")
         )
-        url_ubah_truk = (
-            reverse("monitoring:master_nomor_lambung_ubah", args=[truk.pk])
-            if is_vendor
-            else reverse("admin:monitoring_truk_change", args=[truk.pk])
-        )
+        url_ubah_truk = reverse("admin:monitoring_truk_change", args=[truk.pk])
         st = getattr(truk, "status_terakhir", None)
         baris_truk.append(
             {
@@ -348,21 +318,17 @@ def integrasi_gps_master(request):
         reverse("api_webhook_gps_eksternal", kwargs={"kode_ekspeditur": ekspeditur.kode})
     )
     url_kelola_pengemudi = (
-        reverse("monitoring:master_pengemudi")
-        if is_vendor
-        else f"{reverse('admin:monitoring_pengemudi_changelist')}?ekspeditur__id__exact={ekspeditur.pk}"
+        f"{reverse('admin:monitoring_pengemudi_changelist')}?ekspeditur__id__exact={ekspeditur.pk}"
     )
     url_kelola_truk = (
-        reverse("monitoring:master_nomor_lambung")
-        if is_vendor
-        else f"{reverse('admin:monitoring_truk_changelist')}?ekspeditur__id__exact={ekspeditur.pk}"
+        f"{reverse('admin:monitoring_truk_changelist')}?ekspeditur__id__exact={ekspeditur.pk}"
     )
 
     return render(
         request,
         "monitoring/integrasi_gps.html",
         {
-            "ekspeditur": ekspeditur if is_vendor else None,
+            "ekspeditur": None,
             "ekspeditur_target": ekspeditur,
             "daftar_ekspeditur": daftar_ekspeditur,
             "url_halaman": url_halaman,

@@ -28,7 +28,6 @@ def menu_master(context, ekspeditur_vendor=None):
         for label, nama_url, icon in (
             ("Pengemudi", "monitoring:master_pengemudi", "orang"),
             ("Nomor Lambung", "monitoring:master_nomor_lambung", "truk"),
-            ("Integrasi GPS", "monitoring:master_integrasi_gps", "rute"),
         ):
             url = reverse(nama_url)
             links.append({"label": label, "url": url, "icon": icon, "current": request.path.startswith(url)})

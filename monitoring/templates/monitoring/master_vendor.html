@@ -13,16 +13,9 @@
       </div>
     </div>
     {% if alamat_tambah %}
-      <div class="vendor-master-heading-actions">
-        {% if alamat_integrasi_gps %}
-          <a href="{{ alamat_integrasi_gps }}" class="button">
-            {% include 'monitoring/partials/ikon.html' with ikon='rute' only %} Integrasi GPS
-          </a>
-        {% endif %}
-        <a href="{{ alamat_tambah }}" class="button vendor-master-primary">
-          {% include 'monitoring/partials/ikon.html' with ikon='tambah' only %} Tambah {{ judul }}
-        </a>
-      </div>
+      <a href="{{ alamat_tambah }}" class="button vendor-master-primary">
+        {% include 'monitoring/partials/ikon.html' with ikon='tambah' only %} Tambah {{ judul }}
+      </a>
     {% endif %}
   </header>
 {% endblock %}
@@ -51,13 +44,10 @@
                 <th scope="col" class="summary-name">Pengemudi</th>
                 <th scope="col">Nomor HP</th>
                 <th scope="col">Nomor lambung aktif</th>
-                <th scope="col">Pelacakan</th>
               {% else %}
                 <th scope="col" class="summary-name">Nomor lambung</th>
                 <th scope="col">Nomor polisi</th>
                 <th scope="col">Kapasitas <small>ton</small></th>
-                <th scope="col">Pengemudi unit</th>
-                <th scope="col">Sumber GPS</th>
               {% endif %}
               <th scope="col">Status</th>
               <th scope="col">Aksi</th>
@@ -87,37 +77,14 @@
                       {% for penugasan in item.penugasan_aktif %}
                         <span class="sesi-lambung">{{ penugasan.truk.nomor }}</span>
                       {% empty %}
-                        {% for truk_tetap in item.truk_tetap_aktif %}
-                          <span class="sesi-lambung">{{ truk_tetap.nomor }}</span>
-                        {% empty %}
-                          —
-                        {% endfor %}
+                        —
                       {% endfor %}
                     </div>
-                  </td>
-                  <td>
-                    {% if item.pakai_unit_gps and not item.punya_login_aplikasi %}
-                      <span class="status-pill vendor-master-status is-gps">{{ ekspeditur.label_penyedia_gps }}</span>
-                    {% elif item.punya_login_aplikasi and item.pakai_unit_gps %}
-                      <span class="status-pill vendor-master-status is-gps">Tracker Go &amp; Unit GPS</span>
-                    {% elif item.punya_login_aplikasi %}
-                      <span class="status-pill vendor-master-status is-active">Tracker Go</span>
-                    {% else %}
-                      <span class="status-pill vendor-master-status">Belum diatur</span>
-                    {% endif %}
                   </td>
                 {% else %}
                   <th scope="row" class="summary-name"><span class="sesi-lambung">{{ item.nomor }}</span></th>
                   <td>{{ item.plat|default:'—' }}</td>
                   <td>{{ item.kapasitas|floatformat:'-2'|default:'—' }}</td>
-                  <td>{{ item.pengemudi_tetap.nama|default:'—' }}</td>
-                  <td>
-                    {% if item.pakai_gps_perangkat %}
-                      <span class="status-pill vendor-master-status is-gps">{{ ekspeditur.label_penyedia_gps }}</span>
-                    {% else %}
-                      <span class="status-pill vendor-master-status is-active">Tracker Go</span>
-                    {% endif %}
-                  </td>
                 {% endif %}
                 <td>
                   <span class="status-pill vendor-master-status{% if item.aktif %} is-active{% endif %}">

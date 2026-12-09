@@ -275,13 +275,52 @@ class IntegrasiGpsEksternalTest(TestCase):
         self.assertEqual(data["titik_disimpan"], 1)
 
     @patch("monitoring.integrasi_gps.requests.Session")
-    def test_halaman_data_master_integrasi_gps_menjaga_token_tersimpan(self, mock_session_cls):
+    def test_halaman_data_master_integrasi_gps_khusus_superadmin_dan_jaga_token(self, mock_session_cls):
         User = get_user_model()
         akun_vendor = User.objects.create_user(username="kalla_ops", password="PasswordKuat123!")
         AksesVendor.objects.create(pengguna=akun_vendor, ekspeditur=self.vendor)
         self.client.force_login(akun_vendor)
 
-        url = reverse("monitoring:master_integrasi_gps")
+        # Role Vendor dilarang mengakses halaman Integrasi GPS (403) dan tidak melihat pengaturan integrasi
+        url_integrasi_dasar = reverse("monitoring:master_integrasi_gps")
+        self.assertEqual(self.client.get(url_integrasi_dasar).status_code, 403)
+        self.assertEqual(self.client.post(url_integrasi_dasar, {"aksi": "tes"}).status_code, 403)
+
+        halaman_sopir_vendor = self.client.get(reverse("monitoring:master_pengemudi"))
+        self.assertEqual(halaman_sopir_vendor.status_code, 200)
+        self.assertNotContains(halaman_sopir_vendor, "Integrasi GPS")
+        self.assertNotContains(halaman_sopir_vendor, "Sumber GPS")
+
+        halaman_truk_vendor = self.client.get(reverse("monitoring:master_nomor_lambung_tambah"))
+        self.assertEqual(halaman_truk_vendor.status_code, 200)
+        self.assertNotContains(halaman_truk_vendor, 'name="sumber_gps"')
+        self.assertNotContains(halaman_truk_vendor, 'name="id_gps_eksternal"')
+        self.assertNotContains(halaman_truk_vendor, 'name="pengemudi_tetap"')
+
+        # Vendor tetap bisa menambah pengemudi seperti biasa
+        resp_sopir = self.client.post(
+            reverse("monitoring:master_pengemudi_tambah"),
+            {
+                "nama": "Rusdianto",
+                "email": "",
+                "nomor_hp": "",
+                "pin_baru": "",
+                "aktif": "on",
+                "truk_ditugaskan": [str(self.truk.pk)],
+            },
+        )
+        self.assertEqual(resp_sopir.status_code, 302)
+        self.assertTrue(Pengemudi.objects.filter(ekspeditur=self.vendor, nama="Rusdianto").exists())
+
+        # Hanya Super Admin yang dapat mengelola Integrasi GPS
+        akun_admin = User.objects.create_superuser(
+            username="admin_gps_utama",
+            email="admingps@tonasa.test",
+            password="AdminGpsPassword123!",
+        )
+        self.client.force_login(akun_admin)
+
+        url = f"{url_integrasi_dasar}?ekspeditur={self.vendor.kode}"
         resp_get = self.client.get(url)
         self.assertEqual(resp_get.status_code, 200)
         self.assertContains(resp_get, "KL-101")
@@ -343,21 +382,6 @@ class IntegrasiGpsEksternalTest(TestCase):
         resp_tes = self.client.post(url, {"aksi": "tes"}, follow=True)
         self.assertEqual(resp_tes.status_code, 200)
         self.assertContains(resp_tes, "Terhubung")
-
-        # Tambah pengemudi unit GPS tanpa nomor HP / PIN di Data Master > Pengemudi
-        resp_sopir = self.client.post(
-            reverse("monitoring:master_pengemudi_tambah"),
-            {
-                "nama": "Rusdianto",
-                "email": "",
-                "nomor_hp": "",
-                "pin_baru": "",
-                "aktif": "on",
-                "truk_ditugaskan": [str(self.truk.pk)],
-            },
-        )
-        self.assertEqual(resp_sopir.status_code, 302)
-        self.assertTrue(Pengemudi.objects.filter(ekspeditur=self.vendor, nama="Rusdianto").exists())
 
     def test_halaman_admin_dan_tab_integrasi_gps_superuser(self):
         User = get_user_model()
