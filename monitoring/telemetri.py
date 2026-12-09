@@ -392,6 +392,7 @@ def _state_mesin_awal():
         "perlu_dicek": False,
         "terakhir_waktu": None,
         "terakhir_posisi_valid": None,
+        "kandidat_jangkar_awal": None,
         "ack_seq": -1,
         "pemuatan_terakhir_ms": None,
     }
@@ -410,6 +411,7 @@ def _jarak_haversine_meter(lat1: float, lon1: float, lat2: float, lon2: float) -
 def _serialisasi_state_mesin(state):
     siklus = state["siklus_muat"]
     pos_valid = state.get("terakhir_posisi_valid")
+    kandidat = state.get("kandidat_jangkar_awal")
     return {
         "versi": 1,
         "tahap": state["tahap"],
@@ -430,6 +432,11 @@ def _serialisasi_state_mesin(state):
             if pos_valid and len(pos_valid) == 3 and pos_valid[2] is not None
             else None
         ),
+        "kandidat_jangkar_awal": (
+            [float(kandidat[0]), float(kandidat[1]), kandidat[2].isoformat()]
+            if kandidat and len(kandidat) == 3 and kandidat[2] is not None
+            else None
+        ),
         "ack_seq": int(state["ack_seq"]),
         "pemuatan_terakhir_ms": state["pemuatan_terakhir_ms"],
     }
@@ -440,13 +447,15 @@ def _urai_state_mesin(mentah):
         return None
     urai_waktu = lambda nilai: datetime.fromisoformat(nilai) if nilai else None
     siklus = mentah.get("siklus_muat")
-    pos_mentah = mentah.get("terakhir_posisi_valid")
-    pos_valid = None
-    if isinstance(pos_mentah, list) and len(pos_mentah) == 3 and pos_mentah[2]:
-        try:
-            pos_valid = (float(pos_mentah[0]), float(pos_mentah[1]), urai_waktu(pos_mentah[2]))
-        except (TypeError, ValueError):
-            pos_valid = None
+
+    def _urai_pos(data_pos):
+        if isinstance(data_pos, list) and len(data_pos) == 3 and data_pos[2]:
+            try:
+                return (float(data_pos[0]), float(data_pos[1]), urai_waktu(data_pos[2]))
+            except (TypeError, ValueError):
+                return None
+        return None
+
     return {
         "versi": 1,
         "tahap": mentah.get("tahap", TahapPerjalanan.KOSONG),
@@ -464,7 +473,8 @@ def _urai_state_mesin(mentah):
         "siklus_tidak_lengkap": bool(mentah.get("siklus_tidak_lengkap", False)),
         "perlu_dicek": bool(mentah.get("perlu_dicek", False)),
         "terakhir_waktu": urai_waktu(mentah.get("terakhir_waktu")),
-        "terakhir_posisi_valid": pos_valid,
+        "terakhir_posisi_valid": _urai_pos(mentah.get("terakhir_posisi_valid")),
+        "kandidat_jangkar_awal": _urai_pos(mentah.get("kandidat_jangkar_awal")),
         "ack_seq": int(mentah.get("ack_seq", -1)),
         "pemuatan_terakhir_ms": mentah.get("pemuatan_terakhir_ms"),
     }
@@ -488,6 +498,7 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None, *
     perlu_dicek = state["perlu_dicek"]
     terakhir_waktu = state["terakhir_waktu"]
     terakhir_posisi_valid = state.get("terakhir_posisi_valid")
+    kandidat_jangkar_awal = state.get("kandidat_jangkar_awal")
     ack_seq = state["ack_seq"]
     pemuatan_terakhir_ms = state["pemuatan_terakhir_ms"]
     ritase_sah = []
@@ -515,16 +526,43 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None, *
             lat_lama, lon_lama, waktu_lama = terakhir_posisi_valid
             dt_valid = (titik.waktu_gps - waktu_lama).total_seconds()
             jarak_m = _jarak_haversine_meter(lat_lama, lon_lama, titik.lat, titik.lon)
-            if dt_valid <= 0 or (
+            lompatan_cepat = dt_valid <= 0 or (
                 jarak_m > JARAK_MINIMUM_HAVERSINE_M
                 and (jarak_m / dt_valid) > KECEPATAN_MAKSIMUM_MPS
-            ):
-                perlu_dicek = True
-                titik.kualitas_buruk = True
-                seq_lompatan_mustahil.append(titik.seq)
-                continue
-
-        terakhir_posisi_valid = (titik.lat, titik.lon, titik.waktu_gps)
+            )
+            if lompatan_cepat:
+                # Cold-start recovery (khusus saat masih KOSONG sebelum muat):
+                # bila titik awal berasal dari estimasi Wi-Fi/BTS yang jauh lalu GPS satelit asli mengunci
+                # konsisten >= 2 titik beruntun, pindahkan jangkar ke GPS satelit tanpa memutus sesi.
+                if tahap == TahapPerjalanan.KOSONG and siklus_muat is None:
+                    if kandidat_jangkar_awal is not None:
+                        dt_k = (titik.waktu_gps - kandidat_jangkar_awal[2]).total_seconds()
+                        jarak_k = _jarak_haversine_meter(
+                            kandidat_jangkar_awal[0], kandidat_jangkar_awal[1], titik.lat, titik.lon
+                        )
+                        if dt_k > 0 and (
+                            jarak_k <= JARAK_MINIMUM_HAVERSINE_M
+                            or (jarak_k / dt_k) <= KECEPATAN_MAKSIMUM_MPS
+                        ):
+                            terakhir_posisi_valid = (titik.lat, titik.lon, titik.waktu_gps)
+                            kandidat_jangkar_awal = None
+                        else:
+                            kandidat_jangkar_awal = (titik.lat, titik.lon, titik.waktu_gps)
+                            continue
+                    else:
+                        kandidat_jangkar_awal = (titik.lat, titik.lon, titik.waktu_gps)
+                        continue
+                else:
+                    perlu_dicek = True
+                    titik.kualitas_buruk = True
+                    seq_lompatan_mustahil.append(titik.seq)
+                    continue
+            else:
+                kandidat_jangkar_awal = None
+                terakhir_posisi_valid = (titik.lat, titik.lon, titik.waktu_gps)
+        else:
+            kandidat_jangkar_awal = None
+            terakhir_posisi_valid = (titik.lat, titik.lon, titik.waktu_gps)
 
         muat = next(
             (item for item in area_muat if titik_dalam_poligon(titik.lat, titik.lon, item.poligon)),
@@ -671,6 +709,7 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None, *
         "perlu_dicek": perlu_dicek,
         "terakhir_waktu": terakhir_waktu,
         "terakhir_posisi_valid": terakhir_posisi_valid,
+        "kandidat_jangkar_awal": kandidat_jangkar_awal,
         "seq_lompatan_mustahil": seq_lompatan_mustahil,
         "ack_seq": ack_seq,
         "pemuatan_terakhir_ms": pemuatan_terakhir_ms,

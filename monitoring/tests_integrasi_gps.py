@@ -499,16 +499,38 @@ class IntegrasiGpsEksternalTest(TestCase):
         self.assertEqual(self.client.get("/go/canvaskit/canvaskit.js.symbols").status_code, 404)
 
         url_unduh = reverse("monitoring:unduh_apk")
-        for _ in range(15):
+        # Request HEAD (preflight browser) tidak menghabiskan kuota unduhan Wi-Fi bersama
+        self.assertEqual(self.client.head(url_unduh).status_code, 200)
+        for _ in range(60):
             r = self.client.get(url_unduh)
             if r.status_code == 404:
                 return
             self.assertEqual(r.status_code, 200)
             r.close()
 
-        # Permintaan ke-16 dari IP anonim yang sama ditahan rate-limit 429
+        # Permintaan ke-61 dari IP anonim yang sama ditahan rate-limit 429
         r_batas = self.client.get(url_unduh)
         self.assertEqual(r_batas.status_code, 429)
+
+    def test_cold_start_wifi_ke_gps_satelit_saat_kosong_tetap_mulus(self):
+        sekarang = timezone.now() - timedelta(minutes=25)
+        # Titik 0 dari estimasi BTS/Wi-Fi jauh di Makassar, lalu 3 detik kemudian GPS satelit mengunci di Area Muat Tonasa
+        tahapan = [
+            (sekarang, -5.1477, 119.4327, 0),
+            (sekarang + timedelta(seconds=3), -4.7860, 119.6500, 0),
+            (sekarang + timedelta(seconds=8), -4.7860, 119.6500, 0),
+            (sekarang + timedelta(seconds=20), -4.7860, 119.6500, 0),
+        ]
+        for t, lat, lon, spd in tahapan:
+            bacaan = urai_daftar_posisi_gps(
+                [{"nopol": "DD 8891 XY", "lat": lat, "lon": lon, "speed": spd, "acc": 1, "gps_time": t.isoformat()}],
+                sekarang=t,
+            )
+            proses_bacaan_gps_eksternal(self.vendor, bacaan, sekarang=t)
+
+        sesi = SesiShift.objects.get(truk=self.truk, selesai__isnull=True)
+        self.assertEqual(sesi.tahap, "muat")
+        self.assertFalse(sesi.perlu_dicek)
 
     def test_isolasi_lintas_ekspeditur_dan_isi_master_hanya_bila_kosong(self):
         jml_truk_awal = Truk.objects.count()

@@ -44,7 +44,7 @@ NAMA_BERKAS_APK_SOPIR = "Tracker-Clinker-Tonasa.apk"
 DIREKTORI_PWA_SOPIR = "monitoring/go"
 VERSI_APK_TERBARU = "1.0.14"
 BUILD_APK_TERBARU = 16
-BATAS_UNDUH_APK_PER_JAM = 15
+BATAS_UNDUH_APK_PER_JAM = 60
 _AKHIRAN_PWA_TERLARANG = (".map", ".symbols")
 
 
@@ -89,7 +89,7 @@ def unduh_apk(request):
     if jalur is None:
         raise Http404("File APK belum tersedia.")
 
-    if not getattr(request.user, "is_authenticated", False):
+    if request.method == "GET" and not getattr(request.user, "is_authenticated", False):
         ip = _identitas_ip_unduhan(request)
         kunci_rate = f"batas_unduh_apk_v1:{ip}"
         hitungan = cache.get(kunci_rate, 0)
