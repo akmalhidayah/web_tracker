@@ -159,6 +159,7 @@ def aplikasi_sopir_pwa(_request, berkas=""):
     respons = FileResponse(jalur.open("rb"), content_type=tipe or "application/octet-stream")
     if jalur.name in {
         "index.html",
+        "splash.js",
         "flutter_bootstrap.js",
         "flutter_service_worker.js",
         "main.dart.js",

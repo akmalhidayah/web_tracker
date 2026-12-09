@@ -96,16 +96,7 @@
     <div class="go-spinner"></div>
   </div>
 
-  <script>
-    window.addEventListener('flutter-first-frame', function () {
-      var el = document.getElementById('go-splash');
-      if (!el) return;
-      el.classList.add('selesai');
-      setTimeout(function () {
-        if (el.parentNode) el.parentNode.removeChild(el);
-      }, 320);
-    });
-  </script>
+  <script src="splash.js?v=go-14" defer></script>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

@@ -20,6 +20,9 @@ PY
 fi
 
 python manage.py migrate --noinput
+if [ -n "${POSTGRES_DB:-}" ]; then
+  python manage.py createcachetable
+fi
 python manage.py collectstatic --noinput --clear
 if [ "${TRACKER_SEED_CONTOH:-false}" = "true" ]; then
   python manage.py isi_master_contoh

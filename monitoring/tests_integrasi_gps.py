@@ -3,6 +3,7 @@ import json
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.staticfiles import finders
 from django.core.cache import cache
@@ -521,6 +522,14 @@ class IntegrasiGpsEksternalTest(TestCase):
         self.assertIsNone(finders.find("monitoring/go/flutter.js.map"))
         self.assertEqual(self.client.get("/go/flutter.js.map").status_code, 404)
         self.assertEqual(self.client.get("/go/canvaskit/canvaskit.js.symbols").status_code, 404)
+
+        # Pastikan splash.js eksternal tersedia (bebas inline script untuk CSP ketat) dan sesi web 12 jam aktif
+        r_splash = self.client.get("/go/splash.js")
+        self.assertEqual(r_splash.status_code, 200)
+        r_splash.close()
+        self.assertEqual(settings.SESSION_COOKIE_AGE, 43200)
+        self.assertTrue(settings.SESSION_COOKIE_HTTPONLY)
+        self.assertTrue(settings.SECURE_CONTENT_TYPE_NOSNIFF)
 
         url_unduh = reverse("monitoring:unduh_apk")
         # Request HEAD (preflight browser) tidak menghabiskan kuota unduhan Wi-Fi bersama

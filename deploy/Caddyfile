@@ -1,6 +1,14 @@
 {$CADDY_SITE::80} {
 	encode zstd gzip
 
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		Permissions-Policy "camera=(), microphone=(), payment=(), usb=(), geolocation=(self)"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' data: https://fonts.gstatic.com https://www.gstatic.com; img-src 'self' data: blob: https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.arcgisonline.com https://tiles.openfreemap.org https://*.openfreemap.org; connect-src 'self' https://tile.openstreetmap.org https://*.tile.openstreetmap.org https://server.arcgisonline.com https://*.arcgisonline.com https://tiles.openfreemap.org https://*.openfreemap.org https://fonts.googleapis.com https://fonts.gstatic.com https://www.gstatic.com; object-src 'none'; base-uri 'self'; frame-ancestors 'self'; form-action 'self' https://accounts.google.com"
+	}
+
 	redir /go /go/ 308
 
 	handle_path /go/* {
@@ -9,7 +17,7 @@
 		root * /srv/staticfiles/monitoring/go
 		@aset_pwa path /assets/* /canvaskit/* /icons/* *.wasm *.png *.otf *.ttf
 		header @aset_pwa Cache-Control "public, max-age=604800"
-		@inti_pwa path / /index.html /flutter_bootstrap.js /flutter_service_worker.js /main.dart.js /manifest.json /version.json
+		@inti_pwa path / /index.html /splash.js /flutter_bootstrap.js /flutter_service_worker.js /main.dart.js /manifest.json /version.json
 		header @inti_pwa Cache-Control "no-cache"
 		try_files {path} /index.html
 		file_server

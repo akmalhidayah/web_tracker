@@ -90,6 +90,14 @@ if os.environ.get("POSTGRES_DB"):
             "CONN_HEALTH_CHECKS": True,
         }
     }
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.db.DatabaseCache",
+            "LOCATION": "monitoring_cache",
+            "TIMEOUT": 900,
+            "OPTIONS": {"MAX_ENTRIES": 10000},
+        }
+    }
 else:
     DATABASES = {
         "default": {
@@ -126,8 +134,13 @@ LOGOUT_REDIRECT_URL = "monitoring:masuk"
 
 GUNAKAN_HTTPS = os.environ.get("DJANGO_HTTPS", "0" if DEBUG else "1") == "1"
 SESSION_COOKIE_SECURE = GUNAKAN_HTTPS
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+SESSION_COOKIE_AGE = int(os.environ.get("DJANGO_SESSION_AGE_SECONDS", "43200"))
 CSRF_COOKIE_SECURE = GUNAKAN_HTTPS
 CSRF_COOKIE_HTTPONLY = True
+CSRF_COOKIE_SAMESITE = "Lax"
+SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_SSL_REDIRECT = GUNAKAN_HTTPS and os.environ.get("DJANGO_SSL_REDIRECT", "0") == "1"
 SECURE_REDIRECT_EXEMPT = [r"^healthz/$"]
 if GUNAKAN_HTTPS:
