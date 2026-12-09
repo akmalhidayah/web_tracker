@@ -10,7 +10,7 @@ from django.contrib.auth.hashers import is_password_usable, make_password
 from django.db import IntegrityError, OperationalError, transaction
 from django.db.models import Q
 from django.db.models.functions import Greatest
-from django.http import HttpResponse
+from django.http import HttpResponse, JsonResponse
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.cache import add_never_cache_headers, patch_vary_headers
@@ -25,6 +25,10 @@ from rest_framework.response import Response
 from rest_framework.throttling import SimpleRateThrottle
 from rest_framework.views import APIView
 
+from .akses_web_darurat import (
+    adalah_request_konteks_browser,
+    request_punya_akses_web_darurat,
+)
 from .akun_sopir import (
     MASA_LOGIN_SOPIR,
     VERSI_PERSETUJUAN_SOPIR,
@@ -253,10 +257,15 @@ class ApiSopir(APIView):
             respons = HttpResponse(status=204)
             respons["Access-Control-Allow-Methods"] = "GET, POST, OPTIONS"
             respons["Access-Control-Allow-Headers"] = "Authorization, Content-Type"
+        elif adalah_request_konteks_browser(request) and not request_punya_akses_web_darurat(request):
+            respons = JsonResponse(
+                {"detail": "Akses web darurat (/go/) tidak aktif atau sesi akses tidak valid."},
+                status=403,
+            )
         else:
             respons = super().dispatch(request, *args, **kwargs)
         add_never_cache_headers(respons)
-        patch_vary_headers(respons, ("Origin",))
+        patch_vary_headers(respons, ("Origin", "Cookie"))
         if dev_browser:
             respons["Access-Control-Allow-Origin"] = asal
         return respons

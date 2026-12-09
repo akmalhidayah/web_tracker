@@ -25,6 +25,59 @@
         <span class="theme-icon-moon">{% include 'monitoring/partials/ikon.html' with ikon='bulan' only %}</span>
         <span class="theme-icon-sun">{% include 'monitoring/partials/ikon.html' with ikon='matahari' only %}</span>
       </button>
+      {% if user.is_superuser %}
+        {% status_web_darurat as web_darurat %}
+        {% if web_darurat is not None %}
+          <details
+            class="go-access-menu{% if web_darurat.aktif %} is-active{% endif %}"
+            data-go-menu
+            data-go-url="{% url 'monitoring:atur_akses_web_darurat' %}"
+          >
+            <summary
+              class="go-access-trigger"
+              data-go-trigger
+              aria-label="Akses Web Darurat (/go/): {% if web_darurat.aktif %}ON{% else %}OFF{% endif %}"
+              title="Akses Web Darurat (/go/) — {% if web_darurat.aktif %}ON{% else %}OFF{% endif %}"
+            >
+              {% include 'monitoring/partials/ikon.html' with ikon='web_darurat' only %}
+              <span class="go-access-dot" aria-hidden="true"></span>
+            </summary>
+            <div class="go-access-dropdown" role="region" aria-label="Akses Web Darurat (/go/)">
+              <form method="post" action="{% url 'monitoring:atur_akses_web_darurat' %}" class="go-access-form" data-go-form>
+                {% csrf_token %}
+                <div class="go-access-head">
+                  <strong class="go-access-title">Akses Web Darurat (/go/)</strong>
+                  <div class="go-access-switch" role="group" aria-label="Saklar Akses Web Darurat">
+                    <button
+                      type="button"
+                      class="go-access-switch-btn{% if not web_darurat.aktif %} is-selected{% endif %}"
+                      data-go-set="off"
+                      aria-pressed="{% if not web_darurat.aktif %}true{% else %}false{% endif %}"
+                    >OFF</button>
+                    <button
+                      type="button"
+                      class="go-access-switch-btn is-on-btn{% if web_darurat.aktif %} is-selected{% endif %}"
+                      data-go-set="on"
+                      aria-pressed="{% if web_darurat.aktif %}true{% else %}false{% endif %}"
+                    >ON</button>
+                  </div>
+                </div>
+                <div class="go-access-body" data-go-link-box{% if not web_darurat.aktif %} hidden{% endif %}>
+                  <button
+                    type="button"
+                    class="go-access-copy-btn"
+                    data-go-copy
+                    data-url-token="{{ web_darurat.url_token }}"
+                  >
+                    {% include 'monitoring/partials/ikon.html' with ikon='salin' only %}
+                    <span data-go-copy-label>Salin Link Token</span>
+                  </button>
+                </div>
+              </form>
+            </div>
+          </details>
+        {% endif %}
+      {% endif %}
       <details class="notif-menu" data-notif-url="{% url 'monitoring:pemberitahuan' %}" data-notif-user="{{ user.username }}">
         <summary class="notif-trigger" aria-label="Pemberitahuan" title="Pemberitahuan">
           {% include 'monitoring/partials/ikon.html' with ikon='lonceng' only %}

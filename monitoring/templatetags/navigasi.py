@@ -3,6 +3,7 @@ from django.contrib import admin
 from django.urls import reverse
 
 from ..akun import ekspeditur_akun
+from ..akses_web_darurat import ambil_konfigurasi_web_darurat, url_akses_web_darurat
 from ..foto_profil import url_foto_pengemudi
 from ..pemberitahuan import ambil_pemberitahuan
 
@@ -18,6 +19,22 @@ def daftar_pemberitahuan(context):
     if request is None:
         return []
     return ambil_pemberitahuan(request.user)
+
+
+@register.simple_tag(takes_context=True)
+def status_web_darurat(context):
+    request = context.get("request")
+    if request is None:
+        return None
+    pengguna = getattr(request, "user", None)
+    if not getattr(pengguna, "is_authenticated", False) or not getattr(pengguna, "is_superuser", False):
+        return None
+    konf = ambil_konfigurasi_web_darurat()
+    aktif = bool(konf.aktif and konf.token_akses)
+    return {
+        "aktif": aktif,
+        "url_token": url_akses_web_darurat(request, konf.token_akses) if aktif else "",
+    }
 
 
 @register.simple_tag(takes_context=True)

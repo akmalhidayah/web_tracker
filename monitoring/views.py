@@ -22,6 +22,7 @@ from django.views.decorators.http import require_http_methods
 
 from .akun import ekspeditur_akun
 from .akun_sopir import simpan_akun_dan_penugasan_sopir
+from .akses_web_darurat import atur_status_web_darurat, url_akses_web_darurat
 from .cuaca import ambil_cuaca_koridor_tonasa
 from .google_auth import google_web_tersedia
 
@@ -68,6 +69,46 @@ def _cakupan_dashboard(pengguna):
     if ekspeditur is None and not pengguna.is_superuser:
         raise PermissionDenied("Akun ini memerlukan Ekspeditur aktif.")
     return ekspeditur
+
+
+@never_cache
+@login_required
+@require_http_methods(["POST"])
+def atur_akses_web_darurat(request):
+    if not request.user.is_superuser:
+        raise PermissionDenied("Hanya Super Admin yang dapat mengatur Akses Web Darurat.")
+
+    nilai_mentah = None
+    if "application/json" in (request.content_type or "").lower():
+        try:
+            muatan = json.loads((request.body or b"{}").decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return JsonResponse({"ok": False, "detail": "Format permintaan tidak valid."}, status=400)
+        if isinstance(muatan, dict) and "aktif" in muatan:
+            nilai_mentah = muatan["aktif"]
+    elif "aktif" in request.POST:
+        nilai_mentah = request.POST.get("aktif")
+
+    if isinstance(nilai_mentah, bool):
+        aktif_baru = nilai_mentah
+    elif isinstance(nilai_mentah, int) and nilai_mentah in (0, 1):
+        aktif_baru = bool(nilai_mentah)
+    elif isinstance(nilai_mentah, str) and nilai_mentah.strip().lower() in {"1", "true", "on", "ya"}:
+        aktif_baru = True
+    elif isinstance(nilai_mentah, str) and nilai_mentah.strip().lower() in {"0", "false", "off", "tidak"}:
+        aktif_baru = False
+    else:
+        return JsonResponse({"ok": False, "detail": "Status saklar wajib diisi (ON atau OFF)."}, status=400)
+
+    konf = atur_status_web_darurat(aktif=aktif_baru, pengguna=request.user)
+    url_token = url_akses_web_darurat(request, konf.token_akses) if konf.aktif else ""
+    return JsonResponse(
+        {
+            "ok": True,
+            "aktif": konf.aktif,
+            "url_token": url_token,
+        }
+    )
 
 
 @login_required

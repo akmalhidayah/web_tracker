@@ -7,6 +7,7 @@ from django.core.cache import cache
 from django.test import Client, TestCase, override_settings
 from django.urls import reverse
 
+from .akses_web_darurat import atur_status_web_darurat
 from .akun_sopir import atur_pin, simpan_penugasan
 from .google_auth import IdentitasGoogleTidakValid, verifikasi_identitas_google
 from .models import AksesVendor, AkunGoogleWeb, Ekspeditur, Pengemudi, Truk
@@ -248,6 +249,13 @@ class AutentikasiGoogleTests(TestCase):
             email="iphone.pwa@example.com",
         )
         simpan_penugasan(sopir_pwa, {self.truk.pk})
+
+        self.assertEqual(
+            self.client.get(reverse("monitoring:masuk_google_sopir"), {"kembali": "/go/"}).status_code,
+            403,
+        )
+        konf_go = atur_status_web_darurat(aktif=True)
+        self.client.get(f"/go/?akses={konf_go.token_akses}")
 
         mulai = self.client.get(reverse("monitoring:masuk_google_sopir"), {"kembali": "/go/"})
         self.assertEqual(mulai.status_code, 302)

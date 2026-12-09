@@ -26,6 +26,120 @@
     });
   }
 
+  const goMenu = document.querySelector('[data-go-menu]');
+  if (goMenu) {
+    const goTrigger = goMenu.querySelector('[data-go-trigger]');
+    const goForm = goMenu.querySelector('[data-go-form]');
+    const tombolSet = Array.from(goMenu.querySelectorAll('[data-go-set]'));
+    const kotakLink = goMenu.querySelector('[data-go-link-box]');
+    const tombolSalin = goMenu.querySelector('[data-go-copy]');
+    const labelSalin = goMenu.querySelector('[data-go-copy-label]');
+    let timerSalin = 0;
+    let sedangSimpanGo = false;
+
+    const resetLabelSalin = () => {
+      if (timerSalin) {
+        window.clearTimeout(timerSalin);
+        timerSalin = 0;
+      }
+      tombolSalin?.classList.remove('is-copied');
+      if (labelSalin) labelSalin.textContent = 'Salin Link Token';
+    };
+
+    const terapkanStatusGo = (aktif, urlToken) => {
+      goMenu.classList.toggle('is-active', aktif);
+      const statusTeks = aktif ? 'ON' : 'OFF';
+      if (goTrigger) {
+        goTrigger.setAttribute('aria-label', `Akses Web Darurat (/go/): ${statusTeks}`);
+        goTrigger.title = `Akses Web Darurat (/go/) — ${statusTeks}`;
+      }
+      for (const btn of tombolSet) {
+        const dipilih = (btn.dataset.goSet === 'on') === aktif;
+        btn.classList.toggle('is-selected', dipilih);
+        btn.setAttribute('aria-pressed', String(dipilih));
+      }
+      if (kotakLink) kotakLink.hidden = !aktif || !urlToken;
+      if (tombolSalin) tombolSalin.dataset.urlToken = aktif ? (urlToken || '') : '';
+      resetLabelSalin();
+    };
+
+    const ubahStatusGo = async (aktifTarget) => {
+      if (sedangSimpanGo) return;
+      const urlAtur = goMenu.dataset.goUrl || goForm?.getAttribute('action') || '';
+      const csrf = goForm?.querySelector('[name="csrfmiddlewaretoken"]')?.value || '';
+      if (!urlAtur || !csrf) return;
+      sedangSimpanGo = true;
+      tombolSet.forEach((btn) => { btn.disabled = true; });
+      try {
+        const respons = await window.fetch(urlAtur, {
+          method: 'POST',
+          credentials: 'same-origin',
+          headers: {
+            Accept: 'application/json',
+            'Content-Type': 'application/json',
+            'X-CSRFToken': csrf,
+          },
+          body: JSON.stringify({ aktif: aktifTarget }),
+        });
+        if (respons.ok && respons.headers.get('content-type')?.includes('application/json')) {
+          const data = await respons.json();
+          if (data && data.ok) {
+            terapkanStatusGo(Boolean(data.aktif), String(data.url_token || ''));
+          }
+        }
+      } catch {
+        // Biarkan kondisi visual sebelumnya bila jaringan terputus sementara.
+      } finally {
+        sedangSimpanGo = false;
+        tombolSet.forEach((btn) => { btn.disabled = false; });
+      }
+    };
+
+    tombolSet.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const targetAktif = btn.dataset.goSet === 'on';
+        const sedangAktif = goMenu.classList.contains('is-active');
+        if (targetAktif === sedangAktif) return;
+        ubahStatusGo(targetAktif);
+      });
+    });
+
+    tombolSalin?.addEventListener('click', async () => {
+      const tautan = (tombolSalin.dataset.urlToken || '').trim();
+      if (!tautan) return;
+      let tersalin = false;
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(tautan);
+          tersalin = true;
+        }
+      } catch {
+        tersalin = false;
+      }
+      if (!tersalin) {
+        const area = document.createElement('textarea');
+        area.value = tautan;
+        area.setAttribute('readonly', '');
+        area.style.position = 'fixed';
+        area.style.opacity = '0';
+        document.body.append(area);
+        area.select();
+        try {
+          tersalin = document.execCommand('copy');
+        } catch {
+          tersalin = false;
+        }
+        area.remove();
+      }
+      if (tersalin) {
+        tombolSalin.classList.add('is-copied');
+        if (labelSalin) labelSalin.textContent = 'Link Tersalin';
+        if (timerSalin) window.clearTimeout(timerSalin);
+        timerSalin = window.setTimeout(resetLabelSalin, 1800);
+      }
+    });
+  }
+
   const pilihSumberGps = document.querySelector('select[name="sumber_gps"]');
   if (pilihSumberGps) {
     const formGps = pilihSumberGps.closest('form') || document;
@@ -324,6 +438,7 @@
     if (terbuka) {
       if (profil && layarKecil.matches) profil.open = false;
       if (notif && layarKecil.matches) notif.open = false;
+      if (goMenu && layarKecil.matches) goMenu.open = false;
       if (event.detail === 0) sidebar.querySelector('nav a')?.focus({ preventScroll: true });
     }
   });
@@ -456,15 +571,29 @@
     });
   }
 
+  goMenu?.addEventListener('toggle', () => {
+    if (!goMenu.open) return;
+    if (notif) notif.open = false;
+    if (profil) profil.open = false;
+  });
   notif?.addEventListener('toggle', () => {
-    if (notif.open && profil) profil.open = false;
+    if (!notif.open) return;
+    if (profil) profil.open = false;
+    if (goMenu) goMenu.open = false;
   });
   profil?.addEventListener('toggle', () => {
-    if (profil.open && notif) notif.open = false;
+    if (!profil.open) return;
+    if (notif) notif.open = false;
+    if (goMenu) goMenu.open = false;
   });
 
   document.addEventListener('keydown', (event) => {
     if (event.key !== 'Escape') return;
+    if (goMenu?.open) {
+      goMenu.open = false;
+      goMenu.querySelector('summary')?.focus({ preventScroll: true });
+      return;
+    }
     if (notif?.open) {
       notif.open = false;
       notif.querySelector('summary')?.focus({ preventScroll: true });
@@ -481,6 +610,7 @@
   });
 
   document.addEventListener('click', (event) => {
+    if (goMenu?.open && !goMenu.contains(event.target)) goMenu.open = false;
     if (notif?.open && !notif.contains(event.target)) notif.open = false;
     if (profil?.open && !profil.contains(event.target)) profil.open = false;
     if (!layarKecil.matches || root.dataset.sidebar !== 'terbuka') return;

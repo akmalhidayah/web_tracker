@@ -1,6 +1,7 @@
+from hashlib import sha256
+import hmac
 import mimetypes
 from base64 import urlsafe_b64encode
-from hashlib import sha256
 from pathlib import Path
 from secrets import token_urlsafe
 from time import time
@@ -10,13 +11,13 @@ from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth import HASH_SESSION_KEY, get_user_model, login
 from django.contrib.auth.views import LoginView
-from django.contrib.staticfiles import finders
 from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import redirect, resolve_url
 from django.urls import reverse
+from django.utils.cache import patch_vary_headers
 from django.utils.crypto import constant_time_compare
 from django.utils.formats import number_format
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -24,6 +25,12 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_POST, require_http_methods
 
+from .akses_web_darurat import (
+    NAMA_COOKIE_WEB_DARURAT,
+    UMUR_COOKIE_WEB_DARURAT_DETIK,
+    ambil_konfigurasi_web_darurat,
+    request_punya_akses_web_darurat,
+)
 from .forms import MasukForm
 from .google_auth import (
     GoogleTidakTersedia,
@@ -42,13 +49,13 @@ KUNCI_TIKET_SOPIR_PWA = "tiket_google_sopir_pwa"
 MASA_ALUR_GOOGLE = 600
 MASA_TIKET_SOPIR_PWA = 90
 NAMA_BERKAS_APK_SOPIR = "Tracker-Clinker-Tonasa.apk"
-DIREKTORI_PWA_SOPIR = "monitoring/go"
+NAMA_FOLDER_PWA_PRIVAT = "berkas_pwa_go"
 VERSI_APK_TERBARU = "1.0.14"
 BUILD_APK_TERBARU = 16
 BATAS_UNDUH_APK_PER_JAM = 60
 BATAS_GAGAL_LOGIN_WEB = 5
 DURASI_TAHAN_LOGIN_WEB_DETIK = 60
-_AKHIRAN_PWA_TERLARANG = (".map", ".symbols")
+_AKHIRAN_PWA_TERLARANG = (".map", ".symbols", ".apk")
 
 
 def _jalur_apk_privat() -> Path | None:
@@ -129,23 +136,79 @@ def _cari_berkas_pwa(relatif: str) -> Path | None:
     rendah = bersih.lower()
     if any(rendah.endswith(akh) for akh in _AKHIRAN_PWA_TERLARANG):
         return None
-    target = f"{DIREKTORI_PWA_SOPIR}/{bersih}" if bersih else f"{DIREKTORI_PWA_SOPIR}/index.html"
-    ditemukan = finders.find(target)
-    if ditemukan:
-        jalur = Path(ditemukan).resolve()
-        akar = Path(finders.find(f"{DIREKTORI_PWA_SOPIR}/index.html") or "").resolve().parent
-        if akar.is_dir() and jalur.is_file() and jalur.is_relative_to(akar):
-            return jalur
-    if getattr(settings, "STATIC_ROOT", None):
-        akar_statis = (Path(settings.STATIC_ROOT) / DIREKTORI_PWA_SOPIR).resolve()
-        calon = (akar_statis / (bersih or "index.html")).resolve()
-        if akar_statis.is_dir() and calon.is_file() and calon.is_relative_to(akar_statis):
-            return calon
+    akar = (Path(settings.BASE_DIR) / NAMA_FOLDER_PWA_PRIVAT).resolve()
+    if not akar.is_dir():
+        return None
+    calon = (akar / (bersih or "index.html")).resolve()
+    if calon.is_file() and calon.is_relative_to(akar):
+        return calon
     return None
 
 
+def _respons_akses_go_ditolak() -> HttpResponse:
+    respons = HttpResponse(
+        "Akses Web Darurat (/go/) tidak aktif atau tautan token tidak valid.",
+        status=403,
+        content_type="text/plain; charset=utf-8",
+    )
+    respons["Cache-Control"] = "private, no-store"
+    respons["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    patch_vary_headers(respons, ("Cookie",))
+    return respons
+
+
+@never_cache
 @require_http_methods(["GET", "HEAD"])
-def aplikasi_sopir_pwa(_request, berkas=""):
+def tolak_statis_go(_request):
+    respons = HttpResponse(status=404)
+    respons["Cache-Control"] = "private, no-store"
+    return respons
+
+
+@require_http_methods(["GET", "HEAD"])
+def aplikasi_sopir_pwa(request, berkas="", tanpa_garis=False):
+    konf = ambil_konfigurasi_web_darurat()
+    token_aktif = (konf.token_akses or "").strip() if konf.aktif else ""
+    if not konf.aktif or not token_aktif:
+        return _respons_akses_go_ditolak()
+
+    if "akses" in request.GET:
+        token_kueri = (request.GET.get("akses") or "").strip()
+        if not token_kueri or not hmac.compare_digest(
+            token_kueri.encode("utf-8"),
+            token_aktif.encode("utf-8"),
+        ):
+            return _respons_akses_go_ditolak()
+        respons_masuk = redirect("/go/")
+        respons_masuk["Cache-Control"] = "private, no-store"
+        respons_masuk["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+        patch_vary_headers(respons_masuk, ("Cookie",))
+        aman_https = bool(getattr(settings, "GUNAKAN_HTTPS", False) or request.is_secure())
+        respons_masuk.set_cookie(
+            NAMA_COOKIE_WEB_DARURAT,
+            token_aktif,
+            max_age=UMUR_COOKIE_WEB_DARURAT_DETIK,
+            httponly=True,
+            samesite="Lax",
+            secure=aman_https,
+            path="/",
+        )
+        return respons_masuk
+
+    token_cookie = (request.COOKIES.get(NAMA_COOKIE_WEB_DARURAT) or "").strip()
+    if not token_cookie or not hmac.compare_digest(
+        token_cookie.encode("utf-8"),
+        token_aktif.encode("utf-8"),
+    ):
+        return _respons_akses_go_ditolak()
+
+    if tanpa_garis:
+        respons_arah = redirect("/go/")
+        respons_arah["Cache-Control"] = "private, no-store"
+        respons_arah["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+        patch_vary_headers(respons_arah, ("Cookie",))
+        return respons_arah
+
     potongan = (berkas or "").strip("/")
     jalur = _cari_berkas_pwa(potongan)
     if jalur is None and "." not in Path(potongan).name:
@@ -160,6 +223,8 @@ def aplikasi_sopir_pwa(_request, berkas=""):
     elif jalur.name == "manifest.json":
         tipe = "application/manifest+json"
     respons = FileResponse(jalur.open("rb"), content_type=tipe or "application/octet-stream")
+    respons["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    patch_vary_headers(respons, ("Cookie",))
     if jalur.name in {
         "index.html",
         "splash.js",
@@ -169,7 +234,9 @@ def aplikasi_sopir_pwa(_request, berkas=""):
         "manifest.json",
         "version.json",
     }:
-        respons["Cache-Control"] = "no-cache"
+        respons["Cache-Control"] = "private, no-store"
+    else:
+        respons["Cache-Control"] = "private, no-cache"
     return respons
 
 
@@ -182,6 +249,8 @@ def _redirect_galat_pwa(kembali: str, pesan: str):
 @never_cache
 @require_GET
 def mulai_google_sopir(request):
+    if not request_punya_akses_web_darurat(request):
+        return _respons_akses_go_ditolak()
     kembali = (request.GET.get("kembali") or "/go/").strip()
     if not kembali.startswith("/go/"):
         kembali = "/go/"

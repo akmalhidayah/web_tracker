@@ -12,3 +12,4 @@ __pycache__/
 *.map
 *.symbols
 /monitoring/static/**/*.apk
+/monitoring/static/monitoring/go/

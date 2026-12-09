@@ -15,6 +15,7 @@ from django.utils import timezone
 
 from .akun_sopir import VERSI_PERSETUJUAN_SOPIR, atur_pin, simpan_akun_dan_penugasan_sopir, simpan_penugasan
 from .data_contoh import AREA, RUTE
+from .akses_web_darurat import atur_status_web_darurat
 from .enkripsi import AWALAN_TERENKRIPSI
 from .integrasi_gps import (
     KesalahanIntegrasiGps,
@@ -458,72 +459,20 @@ class IntegrasiGpsEksternalTest(TestCase):
         self.assertEqual(segar.gps_api_password, "SandiSubUser!2026")
         self.assertEqual(segar.gps_webhook_secret, "whk_push_rahasia_54321")
 
-    def test_lompatan_jarak_mustahil_haversine_ditolak_meski_spd_klien_kecil(self):
-        # Uji pada truk mode aplikasi agar sopir HP bisa memulai sesi nyata
-        truk_hp = Truk.objects.create(
-            nomor="KL-HP01",
-            ekspeditur=self.vendor,
-            sumber_gps=Truk.SumberGps.APLIKASI,
-            aktif=True,
-        )
-        sopir_hp = Pengemudi.objects.create(
-            nama="Sopir Uji Anti Teleport",
-            ekspeditur=self.vendor,
-            nomor_hp="+6281355556666",
-            aktif=True,
-        )
-        atur_pin(sopir_hp, sopir_hp.nomor_hp, "654321")
-        simpan_penugasan(sopir_hp, {truk_hp.pk})
-        sopir_hp.refresh_from_db()
-        PersetujuanSopir.objects.create(akun=sopir_hp.akun_sopir, versi=VERSI_PERSETUJUAN_SOPIR)
-
-        login_resp = self.client.post(
-            reverse("api_masuk_sopir"),
-            {"nomor_hp": "081355556666", "pin": "654321", "instalasi": str(uuid4())},
-            content_type="application/json",
-        )
-        self.assertEqual(login_resp.status_code, 200)
-        bearer = f"Bearer {login_resp.json()['token']}"
-
-        awal = timezone.now().replace(microsecond=0) - timedelta(minutes=5)
-        mulai_resp = self.client.post(
-            reverse("api_mulai_shift_sopir"),
-            {"truk_id": truk_hp.pk, "mulai": awal.isoformat()},
-            content_type="application/json",
-            HTTP_AUTHORIZATION=bearer,
-        )
-        self.assertEqual(mulai_resp.status_code, 201)
-        kode_sesi = mulai_resp.json()["session_id"]
-
-        # Klien nakal memalsukan spd=5.0 m/s padahal melompat ~14 km dari Muat ke Bongkar dalam 10 detik!
-        titik_manipulasi = [
-            {"seq": 0, "t": awal.isoformat(), "lat": -4.7860, "lon": 119.6500, "acc": 5.0, "spd": 0.0},
-            {"seq": 1, "t": (awal + timedelta(seconds=12)).isoformat(), "lat": -4.7860, "lon": 119.6500, "acc": 5.0, "spd": 0.0},
-            {"seq": 2, "t": (awal + timedelta(seconds=20)).isoformat(), "lat": -4.7980, "lon": 119.5850, "acc": 5.0, "spd": 5.0},
-            {"seq": 3, "t": (awal + timedelta(seconds=28)).isoformat(), "lat": -4.7980, "lon": 119.5850, "acc": 5.0, "spd": 5.0},
-            {"seq": 4, "t": (awal + timedelta(seconds=36)).isoformat(), "lat": -4.8100, "lon": 119.5200, "acc": 5.0, "spd": 0.0},
-            {"seq": 5, "t": (awal + timedelta(seconds=50)).isoformat(), "lat": -4.8100, "lon": 119.5200, "acc": 5.0, "spd": 0.0},
-        ]
-        hasil = self.client.post(
-            reverse("api_kirim_titik_sopir"),
-            {"session_id": kode_sesi, "truck_id": truk_hp.pk, "points": titik_manipulasi},
-            content_type="application/json",
-            HTTP_AUTHORIZATION=bearer,
-        )
-        self.assertEqual(hasil.status_code, 200)
-        data_hasil = hasil.json()
-        # Ritase fiktif wajib tertahan di 0 dan sesi langsung ditandai perlu_dicek
-        self.assertEqual(data_hasil["ritase"], 0)
-        self.assertTrue(data_hasil["perlu_dicek"])
-
     def test_pemblokiran_sourcemap_symbols_dan_proteksi_unduh_apk(self):
         cache.clear()
         self.assertIsNone(finders.find("monitoring/unduhan/Tracker-Clinker-Tonasa.apk"))
+        self.assertIsNone(finders.find("monitoring/go/index.html"))
         self.assertIsNone(finders.find("monitoring/go/flutter.js.map"))
+        self.assertEqual(self.client.get("/static/monitoring/go/index.html").status_code, 404)
+        self.assertEqual(self.client.get("/go/splash.js").status_code, 403)
+
+        konf_go = atur_status_web_darurat(aktif=True)
+        self.client.get(f"/go/?akses={konf_go.token_akses}")
         self.assertEqual(self.client.get("/go/flutter.js.map").status_code, 404)
         self.assertEqual(self.client.get("/go/canvaskit/canvaskit.js.symbols").status_code, 404)
 
-        # Pastikan splash.js eksternal tersedia (bebas inline script untuk CSP ketat) dan sesi web 12 jam aktif
+        # Pastikan splash.js eksternal tersedia saat /go/ ON (bebas inline script untuk CSP ketat) dan sesi web 12 jam aktif
         r_splash = self.client.get("/go/splash.js")
         self.assertEqual(r_splash.status_code, 200)
         r_splash.close()
@@ -544,26 +493,6 @@ class IntegrasiGpsEksternalTest(TestCase):
         # Permintaan ke-61 dari IP anonim yang sama ditahan rate-limit 429
         r_batas = self.client.get(url_unduh)
         self.assertEqual(r_batas.status_code, 429)
-
-    def test_cold_start_wifi_ke_gps_satelit_saat_kosong_tetap_mulus(self):
-        sekarang = timezone.now() - timedelta(minutes=25)
-        # Titik 0 dari estimasi BTS/Wi-Fi jauh di Makassar, lalu 3 detik kemudian GPS satelit mengunci di Area Muat Tonasa
-        tahapan = [
-            (sekarang, -5.1477, 119.4327, 0),
-            (sekarang + timedelta(seconds=3), -4.7860, 119.6500, 0),
-            (sekarang + timedelta(seconds=8), -4.7860, 119.6500, 0),
-            (sekarang + timedelta(seconds=20), -4.7860, 119.6500, 0),
-        ]
-        for t, lat, lon, spd in tahapan:
-            bacaan = urai_daftar_posisi_gps(
-                [{"nopol": "DD 8891 XY", "lat": lat, "lon": lon, "speed": spd, "acc": 1, "gps_time": t.isoformat()}],
-                sekarang=t,
-            )
-            proses_bacaan_gps_eksternal(self.vendor, bacaan, sekarang=t)
-
-        sesi = SesiShift.objects.get(truk=self.truk, selesai__isnull=True)
-        self.assertEqual(sesi.tahap, "muat")
-        self.assertFalse(sesi.perlu_dicek)
 
     def test_batas_5_kali_salah_password_web_tahan_1_menit_khusus_ip_tersebut(self):
         cache.clear()

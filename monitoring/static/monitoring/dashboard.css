@@ -135,8 +135,8 @@ button { cursor: pointer; }
 :root[data-sidebar="tertutup"] .sidebar .nav-icon { background: transparent; }
 :root[data-sidebar="tertutup"] .sidebar .nav-icon svg { width: 20px; height: 20px; }
 :root[data-sidebar="tertutup"] .sidebar .nav-item[aria-current] .nav-icon { color: var(--chrome-strong); }
-.profile-trigger, .notif-trigger { cursor: pointer; list-style: none; }
-.profile-trigger::-webkit-details-marker, .notif-trigger::-webkit-details-marker { display: none; }
+.profile-trigger, .notif-trigger, .go-access-trigger { cursor: pointer; list-style: none; }
+.profile-trigger::-webkit-details-marker, .notif-trigger::-webkit-details-marker, .go-access-trigger::-webkit-details-marker { display: none; }
 .disclosure-arrow { display: grid; place-items: center; margin-left: auto; flex: none; }
 .disclosure-arrow svg { width: 14px; height: 14px; }
 .profile-menu[open] > summary .disclosure-arrow { transform: rotate(180deg); }
@@ -202,6 +202,143 @@ button { cursor: pointer; }
 .theme-icon-sun { display: none !important; }
 :root[data-tema="gelap"] .theme-icon-moon { display: none !important; }
 :root[data-tema="gelap"] .theme-icon-sun { display: grid !important; }
+.go-access-menu { position: relative; flex: none; }
+.go-access-trigger {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--chrome-tint);
+  border-radius: 10px;
+  color: var(--muted);
+  background: var(--paper);
+  opacity: .8;
+  transition: background-color .16s ease, border-color .16s ease, color .16s ease, opacity .16s ease;
+}
+.go-access-trigger:hover,
+.go-access-menu[open] > .go-access-trigger {
+  opacity: 1;
+  color: var(--chrome-strong);
+  background: var(--chrome-light);
+}
+.go-access-menu.is-active > .go-access-trigger {
+  opacity: 1;
+  color: #056c65;
+  background: #eafaf5;
+  border-color: #9de0cb;
+}
+.go-access-menu.is-active > .go-access-trigger:hover,
+.go-access-menu.is-active[open] > .go-access-trigger {
+  background: #dbf5ed;
+}
+.go-access-dot {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #94a3b8;
+  box-shadow: 0 0 0 1.5px var(--paper);
+  transition: background-color .16s ease, box-shadow .16s ease;
+}
+.go-access-menu.is-active .go-access-dot {
+  background: #10b981;
+}
+.go-access-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 920;
+  width: min(280px, calc(100vw - 24px));
+  padding: 11px 12px;
+  color: var(--ink);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 8px 24px #30256d24;
+}
+.go-access-menu:not([open]) .go-access-dropdown,
+.go-access-body[hidden] { display: none; }
+.go-access-form { margin: 0; display: grid; gap: 10px; }
+.go-access-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.go-access-title {
+  font-size: .79rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--chrome-strong);
+}
+.go-access-switch {
+  display: inline-grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 2px;
+  padding: 2px;
+  flex: none;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.go-access-switch-btn {
+  min-width: 38px;
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  font: inherit;
+  font-size: .7rem;
+  font-weight: 750;
+  letter-spacing: .02em;
+  color: var(--muted);
+  background: transparent;
+  transition: background-color .14s ease, color .14s ease;
+}
+.go-access-switch-btn:hover:not(:disabled):not(.is-selected) {
+  color: var(--ink);
+}
+.go-access-switch-btn.is-selected {
+  color: var(--ink);
+  background: var(--paper);
+  box-shadow: 0 1px 2px #0f172a18;
+}
+.go-access-switch-btn.is-on-btn.is-selected {
+  color: #fff;
+  background: #056c65;
+}
+.go-access-switch-btn:disabled { opacity: .6; cursor: wait; }
+.go-access-body {
+  padding-top: 9px;
+  border-top: 1px solid var(--line);
+}
+.go-access-copy-btn {
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  border: 1px solid #9de0cb;
+  border-radius: 8px;
+  font: inherit;
+  font-size: .76rem;
+  font-weight: 700;
+  color: #056c65;
+  background: #eafaf5;
+  transition: background-color .15s ease, border-color .15s ease, color .15s ease;
+}
+.go-access-copy-btn:hover { background: #dbf5ed; }
+.go-access-copy-btn.is-copied {
+  color: #fff;
+  background: #056c65;
+  border-color: #056c65;
+}
+.go-access-copy-btn svg { width: 15px; height: 15px; flex: none; }
 .notif-menu { position: relative; flex: none; }
 .notif-trigger {
   position: relative;
@@ -2991,6 +3128,7 @@ a.fleet-cal-day:hover:not(.is-selected) {
   .sidebar .nav-icon svg { width: 16px; height: 16px; }
   .topbar :is(.sidebar-toggle, .profile-trigger) { min-height: 44px; }
   .topbar .notif-trigger,
+  .topbar .go-access-trigger,
   .topbar .theme-toggle { width: 44px; height: 44px; }
   .monitor-grid { grid-template-columns: minmax(0, 1fr); --map-height: clamp(330px, 56vh, 600px); }
   .fleet-panel { contain: none; }
@@ -3363,4 +3501,30 @@ a.fleet-cal-day:hover:not(.is-selected) {
 :root[data-tema="gelap"] .truk-picker-card.is-selected {
   background: #1f2544;
   border-color: var(--chrome);
+}
+:root[data-tema="gelap"] .go-access-menu.is-active > .go-access-trigger {
+  color: #6ee7b7;
+  background: #0a3626;
+  border-color: #15803d;
+}
+:root[data-tema="gelap"] .go-access-menu.is-active > .go-access-trigger:hover,
+:root[data-tema="gelap"] .go-access-menu.is-active[open] > .go-access-trigger {
+  background: #0f4733;
+}
+:root[data-tema="gelap"] .go-access-dot { background: #64748b; }
+:root[data-tema="gelap"] .go-access-menu.is-active .go-access-dot { background: #34d399; }
+:root[data-tema="gelap"] .go-access-switch-btn.is-on-btn.is-selected {
+  color: #ecfdf5;
+  background: #0d9488;
+}
+:root[data-tema="gelap"] .go-access-copy-btn {
+  color: #6ee7b7;
+  background: #0a3626;
+  border-color: #15803d;
+}
+:root[data-tema="gelap"] .go-access-copy-btn:hover { background: #0f4733; }
+:root[data-tema="gelap"] .go-access-copy-btn.is-copied {
+  color: #ecfdf5;
+  background: #0d9488;
+  border-color: #0d9488;
 }

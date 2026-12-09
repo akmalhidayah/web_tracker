@@ -424,3 +424,28 @@ class LaporanHarianEkspeditur(models.Model):
 
     def __str__(self):
         return f"{self.ekspeditur.nama_singkat} · {self.tanggal.isoformat()}"
+
+
+class KonfigurasiAksesWebDarurat(models.Model):
+    aktif = models.BooleanField("Akses web darurat (/go/) aktif", default=False)
+    token_akses = KolomRahasiaTerenkripsi(
+        "Token akses web darurat",
+        max_length=512,
+        blank=True,
+    )
+    diperbarui_oleh = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    diperbarui_pada = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "konfigurasi akses web darurat"
+        verbose_name_plural = "konfigurasi akses web darurat"
+
+    def __str__(self):
+        status = "ON" if self.aktif else "OFF"
+        return f"Akses Web Darurat (/go/) · {status}"
