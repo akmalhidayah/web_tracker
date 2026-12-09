@@ -2,15 +2,28 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from monitoring.data_contoh import EKSPEDITUR, TRUK
-from monitoring.models import Ekspeditur, Truk
+from monitoring.models import AreaOperasi, Ekspeditur, Truk
 from monitoring.telemetri import pastikan_area_bawaan
 
 
 class Command(BaseCommand):
     help = "Isi data master dari ekspeditur dan truk contoh."
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            "--hanya-bila-kosong",
+            action="store_true",
+            help="Hanya tambahkan ekspeditur & truk contoh bila database ekspeditur masih kosong.",
+        )
+
     @transaction.atomic
     def handle(self, *args, **options):
+        if options.get("hanya_bila_kosong") and Ekspeditur.objects.exists():
+            baru_area = pastikan_area_bawaan() if not AreaOperasi.objects.exists() else 0
+            self.stdout.write(
+                f"Data master sudah terisi — lewati pengisian contoh (area awal baru: {baru_area})."
+            )
+            return
         warna = {
             "fajar": Ekspeditur.Warna.BIRU,
             "koperasi": Ekspeditur.Warna.TOSKA,

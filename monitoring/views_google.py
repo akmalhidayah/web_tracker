@@ -11,9 +11,10 @@ from django.contrib import messages
 from django.contrib.auth import HASH_SESSION_KEY, get_user_model, login
 from django.contrib.auth.views import LoginView
 from django.contrib.staticfiles import finders
+from django.core.cache import cache
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
-from django.http import FileResponse, Http404
+from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import redirect, resolve_url
 from django.utils.crypto import constant_time_compare
 from django.utils.formats import number_format
@@ -39,25 +40,29 @@ KUNCI_ALUR_GOOGLE = "alur_google"
 KUNCI_TIKET_SOPIR_PWA = "tiket_google_sopir_pwa"
 MASA_ALUR_GOOGLE = 600
 MASA_TIKET_SOPIR_PWA = 90
-ASET_APK_SOPIR = "monitoring/unduhan/Tracker-Clinker-Tonasa.apk"
+NAMA_BERKAS_APK_SOPIR = "Tracker-Clinker-Tonasa.apk"
 DIREKTORI_PWA_SOPIR = "monitoring/go"
 VERSI_APK_TERBARU = "1.0.14"
 BUILD_APK_TERBARU = 16
+BATAS_UNDUH_APK_PER_JAM = 15
+_AKHIRAN_PWA_TERLARANG = (".map", ".symbols")
+
+
+def _jalur_apk_privat() -> Path | None:
+    calon = (Path(settings.BASE_DIR) / "berkas_aplikasi" / NAMA_BERKAS_APK_SOPIR).resolve()
+    return calon if calon.is_file() else None
 
 
 def info_apk_sopir():
-    jalur = finders.find(ASET_APK_SOPIR)
-    if not jalur:
-        calon = Path(settings.STATIC_ROOT) / ASET_APK_SOPIR
-        jalur = str(calon) if calon.is_file() else None
-    if not jalur:
+    jalur = _jalur_apk_privat()
+    if jalur is None:
         return {
             "apk_tersedia": False,
             "apk_ukuran": "",
             "apk_versi": VERSI_APK_TERBARU,
             "apk_build": BUILD_APK_TERBARU,
         }
-    ukuran_mb = Path(jalur).stat().st_size / (1024 * 1024)
+    ukuran_mb = jalur.stat().st_size / (1024 * 1024)
     return {
         "apk_tersedia": True,
         "apk_ukuran": f"{number_format(ukuran_mb, decimal_pos=1)} MB",
@@ -66,16 +71,61 @@ def info_apk_sopir():
     }
 
 
+def _identitas_ip_unduhan(request) -> str:
+    if getattr(settings, "NUM_PROXIES", 0) > 0:
+        xff = (request.META.get("HTTP_X_FORWARDED_FOR") or "").strip()
+        if xff:
+            daftar_ip = [bag.strip() for bag in xff.split(",") if bag.strip()]
+            if daftar_ip:
+                indeks = max(0, len(daftar_ip) - int(settings.NUM_PROXIES))
+                return daftar_ip[indeks][:64]
+    return (request.META.get("REMOTE_ADDR") or "unknown").strip()[:64]
+
+
 @never_cache
 @require_http_methods(["GET", "HEAD"])
-def unduh_apk(_request):
-    if not info_apk_sopir()["apk_tersedia"]:
+def unduh_apk(request):
+    jalur = _jalur_apk_privat()
+    if jalur is None:
         raise Http404("File APK belum tersedia.")
-    return redirect(aset_versi(ASET_APK_SOPIR))
+
+    if not getattr(request.user, "is_authenticated", False):
+        ip = _identitas_ip_unduhan(request)
+        kunci_rate = f"batas_unduh_apk_v1:{ip}"
+        hitungan = cache.get(kunci_rate, 0)
+        if hitungan >= BATAS_UNDUH_APK_PER_JAM:
+            respons_batas = HttpResponse(
+                "Terlalu banyak permintaan unduhan dari jaringan ini. Silakan coba lagi nanti.",
+                status=429,
+                content_type="text/plain; charset=utf-8",
+            )
+            respons_batas["Retry-After"] = "3600"
+            respons_batas["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+            return respons_batas
+        if hitungan == 0:
+            cache.set(kunci_rate, 1, timeout=3600)
+        else:
+            try:
+                cache.incr(kunci_rate)
+            except ValueError:
+                cache.set(kunci_rate, hitungan + 1, timeout=3600)
+
+    respons = FileResponse(
+        jalur.open("rb"),
+        as_attachment=True,
+        filename=NAMA_BERKAS_APK_SOPIR,
+        content_type="application/vnd.android.package-archive",
+    )
+    respons["Cache-Control"] = "private, no-store"
+    respons["X-Robots-Tag"] = "noindex, nofollow, noarchive"
+    return respons
 
 
 def _cari_berkas_pwa(relatif: str) -> Path | None:
     bersih = relatif.strip("/")
+    rendah = bersih.lower()
+    if any(rendah.endswith(akh) for akh in _AKHIRAN_PWA_TERLARANG):
+        return None
     target = f"{DIREKTORI_PWA_SOPIR}/{bersih}" if bersih else f"{DIREKTORI_PWA_SOPIR}/index.html"
     ditemukan = finders.find(target)
     if ditemukan:

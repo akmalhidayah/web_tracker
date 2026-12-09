@@ -4,6 +4,8 @@
 	redir /go /go/ 308
 
 	handle_path /go/* {
+		@debug_pwa path *.map *.symbols *.apk
+		respond @debug_pwa 404
 		root * /srv/staticfiles/monitoring/go
 		@aset_pwa path /assets/* /canvaskit/* /icons/* *.wasm *.png *.otf *.ttf
 		header @aset_pwa Cache-Control "public, max-age=604800"
@@ -14,10 +16,9 @@
 	}
 
 	handle_path /static/* {
+		@artefak_terlarang path *.map *.symbols *.apk
+		respond @artefak_terlarang 404
 		root * /srv/staticfiles
-		@apk path *.apk
-		header @apk Content-Type "application/vnd.android.package-archive"
-		header @apk Content-Disposition "attachment; filename=\"Tracker-Clinker-Tonasa.apk\""
 		header Cache-Control "public, max-age=604800"
 		file_server
 	}

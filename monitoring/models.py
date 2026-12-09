@@ -4,6 +4,8 @@ from django.conf import settings
 from django.core.validators import MinValueValidator
 from django.db import models
 
+from .enkripsi import KolomRahasiaTerenkripsi
+
 
 class Ekspeditur(models.Model):
     class Warna(models.TextChoices):
@@ -47,10 +49,10 @@ class Ekspeditur(models.Model):
         max_length=255,
         blank=True,
     )
-    gps_api_token = models.CharField("API Token", max_length=512, blank=True)
+    gps_api_token = KolomRahasiaTerenkripsi("API Token", max_length=1024, blank=True)
     gps_api_username = models.CharField("Username API / Sub-User", max_length=120, blank=True)
-    gps_api_password = models.CharField("Password API / Sub-User", max_length=255, blank=True)
-    gps_webhook_secret = models.CharField("Token Rahasia Webhook Push", max_length=128, blank=True)
+    gps_api_password = KolomRahasiaTerenkripsi("Password API / Sub-User", max_length=768, blank=True)
+    gps_webhook_secret = KolomRahasiaTerenkripsi("Token Rahasia Webhook Push", max_length=512, blank=True)
     gps_sinkron_terakhir = models.DateTimeField(null=True, blank=True, editable=False)
     gps_status_terakhir = models.CharField(max_length=255, blank=True, editable=False)
 

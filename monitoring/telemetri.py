@@ -32,6 +32,7 @@ from .models import (
 AMBANG_DIAM_MPS = 1.5
 AKURASI_MAKSIMUM_M = 30.0
 KECEPATAN_MAKSIMUM_MPS = 45.0
+JARAK_MINIMUM_HAVERSINE_M = 250.0
 JEDA_DATA_TIDAK_LENGKAP_DETIK = 600.0
 JEDA_RESET_DWELL_DETIK = 180.0
 VERSI_RUTE = 4
@@ -390,13 +391,25 @@ def _state_mesin_awal():
         "siklus_tidak_lengkap": False,
         "perlu_dicek": False,
         "terakhir_waktu": None,
+        "terakhir_posisi_valid": None,
         "ack_seq": -1,
         "pemuatan_terakhir_ms": None,
     }
 
 
+def _jarak_haversine_meter(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    r_bumi = 6_371_000.0
+    p1 = math.radians(lat1)
+    p2 = math.radians(lat2)
+    dp = math.radians(lat2 - lat1)
+    dl = math.radians(lon2 - lon1)
+    a = math.sin(dp / 2.0) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2.0) ** 2
+    return 2.0 * r_bumi * math.asin(min(1.0, math.sqrt(a)))
+
+
 def _serialisasi_state_mesin(state):
     siklus = state["siklus_muat"]
+    pos_valid = state.get("terakhir_posisi_valid")
     return {
         "versi": 1,
         "tahap": state["tahap"],
@@ -412,6 +425,11 @@ def _serialisasi_state_mesin(state):
         "terakhir_waktu": (
             state["terakhir_waktu"].isoformat() if state["terakhir_waktu"] else None
         ),
+        "terakhir_posisi_valid": (
+            [float(pos_valid[0]), float(pos_valid[1]), pos_valid[2].isoformat()]
+            if pos_valid and len(pos_valid) == 3 and pos_valid[2] is not None
+            else None
+        ),
         "ack_seq": int(state["ack_seq"]),
         "pemuatan_terakhir_ms": state["pemuatan_terakhir_ms"],
     }
@@ -422,6 +440,13 @@ def _urai_state_mesin(mentah):
         return None
     urai_waktu = lambda nilai: datetime.fromisoformat(nilai) if nilai else None
     siklus = mentah.get("siklus_muat")
+    pos_mentah = mentah.get("terakhir_posisi_valid")
+    pos_valid = None
+    if isinstance(pos_mentah, list) and len(pos_mentah) == 3 and pos_mentah[2]:
+        try:
+            pos_valid = (float(pos_mentah[0]), float(pos_mentah[1]), urai_waktu(pos_mentah[2]))
+        except (TypeError, ValueError):
+            pos_valid = None
     return {
         "versi": 1,
         "tahap": mentah.get("tahap", TahapPerjalanan.KOSONG),
@@ -439,12 +464,13 @@ def _urai_state_mesin(mentah):
         "siklus_tidak_lengkap": bool(mentah.get("siklus_tidak_lengkap", False)),
         "perlu_dicek": bool(mentah.get("perlu_dicek", False)),
         "terakhir_waktu": urai_waktu(mentah.get("terakhir_waktu")),
+        "terakhir_posisi_valid": pos_valid,
         "ack_seq": int(mentah.get("ack_seq", -1)),
         "pemuatan_terakhir_ms": mentah.get("pemuatan_terakhir_ms"),
     }
 
 
-def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None):
+def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None, *, cek_lompatan=True):
     area = daftar_area if daftar_area is not None else ambil_area_aktif()
     area_muat = [item for item in area if item.jenis == AreaOperasi.Jenis.MUAT]
     area_bongkar = [item for item in area if item.jenis == AreaOperasi.Jenis.BONGKAR]
@@ -461,9 +487,11 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None):
     siklus_tidak_lengkap = state["siklus_tidak_lengkap"]
     perlu_dicek = state["perlu_dicek"]
     terakhir_waktu = state["terakhir_waktu"]
+    terakhir_posisi_valid = state.get("terakhir_posisi_valid")
     ack_seq = state["ack_seq"]
     pemuatan_terakhir_ms = state["pemuatan_terakhir_ms"]
     ritase_sah = []
+    seq_lompatan_mustahil: list[int] = []
 
     for titik in daftar_titik:
         if titik.seq > ack_seq:
@@ -482,6 +510,21 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None):
 
         if titik.kualitas_buruk:
             continue
+
+        if cek_lompatan and terakhir_posisi_valid is not None:
+            lat_lama, lon_lama, waktu_lama = terakhir_posisi_valid
+            dt_valid = (titik.waktu_gps - waktu_lama).total_seconds()
+            jarak_m = _jarak_haversine_meter(lat_lama, lon_lama, titik.lat, titik.lon)
+            if dt_valid <= 0 or (
+                jarak_m > JARAK_MINIMUM_HAVERSINE_M
+                and (jarak_m / dt_valid) > KECEPATAN_MAKSIMUM_MPS
+            ):
+                perlu_dicek = True
+                titik.kualitas_buruk = True
+                seq_lompatan_mustahil.append(titik.seq)
+                continue
+
+        terakhir_posisi_valid = (titik.lat, titik.lon, titik.waktu_gps)
 
         muat = next(
             (item for item in area_muat if titik_dalam_poligon(titik.lat, titik.lon, item.poligon)),
@@ -627,6 +670,8 @@ def _proses_titik_inkremental(daftar_titik, daftar_area=None, state_awal=None):
         "siklus_tidak_lengkap": siklus_tidak_lengkap,
         "perlu_dicek": perlu_dicek,
         "terakhir_waktu": terakhir_waktu,
+        "terakhir_posisi_valid": terakhir_posisi_valid,
+        "seq_lompatan_mustahil": seq_lompatan_mustahil,
         "ack_seq": ack_seq,
         "pemuatan_terakhir_ms": pemuatan_terakhir_ms,
     }
@@ -810,8 +855,15 @@ def simpan_paket_telemetri(
 
         if bisa_inkremental:
             state_akhir, ritase_baru = _proses_titik_inkremental(
-                objek_titik_baru, daftar_area, state_awal=state_tersimpan
+                objek_titik_baru,
+                daftar_area,
+                state_awal=state_tersimpan,
+                cek_lompatan=not sesi.simulasi,
             )
+            if state_akhir["seq_lompatan_mustahil"]:
+                TitikGps.objects.filter(
+                    sesi=sesi, seq__in=state_akhir["seq_lompatan_mustahil"]
+                ).update(kualitas_buruk=True)
             urutan_awal = sesi.ritase + 1
             if ritase_baru:
                 RitasePerjalanan.objects.bulk_create([
@@ -836,13 +888,26 @@ def simpan_paket_telemetri(
             sesi.ack_seq = max(sesi.ack_seq, state_akhir["ack_seq"])
             sesi.waktu_titik_terakhir = state_akhir["terakhir_waktu"]
             sesi.state_mesin = _serialisasi_state_mesin(state_akhir)
-            titik_terbaru = objek_titik_baru[-1]
+            seq_ditolak = set(state_akhir["seq_lompatan_mustahil"])
+            titik_terbaru = next(
+                (t for t in reversed(objek_titik_baru) if t.seq not in seq_ditolak),
+                None,
+            )
         else:
             # Titik datang terlambat (out-of-order) di dalam sesi: hitung ulang kronologis.
             semua_titik = list(sesi.titik_gps.order_by("waktu_gps", "seq"))
+            for item_t in semua_titik:
+                item_t.kualitas_buruk = kualitas_titik_buruk(item_t.akurasi, item_t.kecepatan)
             state_akhir, semua_ritase = _proses_titik_inkremental(
-                semua_titik, daftar_area, state_awal=None
+                semua_titik,
+                daftar_area,
+                state_awal=None,
+                cek_lompatan=not sesi.simulasi,
             )
+            if state_akhir["seq_lompatan_mustahil"]:
+                TitikGps.objects.filter(
+                    sesi=sesi, seq__in=state_akhir["seq_lompatan_mustahil"]
+                ).update(kualitas_buruk=True)
             ada_kejadian_gangguan = ada_gangguan_perangkat or sesi.kejadian.filter(
                 jenis__in=(
                     KejadianPerangkat.Jenis.GPS_MATI,
@@ -858,7 +923,11 @@ def simpan_paket_telemetri(
             sesi.ack_seq = state_akhir["ack_seq"]
             sesi.waktu_titik_terakhir = state_akhir["terakhir_waktu"]
             sesi.state_mesin = _serialisasi_state_mesin(state_akhir)
-            titik_terbaru = semua_titik[-1] if semua_titik else None
+            seq_ditolak = set(state_akhir["seq_lompatan_mustahil"])
+            titik_terbaru = next(
+                (t for t in reversed(semua_titik) if t.seq not in seq_ditolak),
+                None,
+            )
 
         sesi.save(
             update_fields=[

@@ -118,7 +118,7 @@ class TelemetriDanShiftTests(TestCase):
     def test_alur_shift_ritase_idempoten_dan_cakupan_monitoring(self):
         token1 = self.masuk_sopir("081234567891")
         token2 = self.masuk_sopir("081234567899")
-        awal = timezone.now().replace(microsecond=0) - timedelta(minutes=8)
+        awal = timezone.now().replace(microsecond=0) - timedelta(minutes=25)
 
         mulai = self.kirim(
             "api_mulai_shift_sopir", token1, truk_id=self.truk1.pk, mulai=awal.isoformat()
@@ -162,14 +162,14 @@ class TelemetriDanShiftTests(TestCase):
         paket = [
             buat_titik(0, 0, muat, spd=0.0),
             buat_titik(1, 30, muat, spd=0.0),
-            buat_titik(2, 60, jalan, spd=9.0),
-            buat_titik(3, 90, jalan, spd=9.5),
+            buat_titik(2, 240, jalan, spd=9.0),
+            buat_titik(3, 270, jalan, spd=9.5),
             # Sampel akurasi buruk (>30m) di tengah jalan tidak boleh membatalkan siklus bermuatan.
-            buat_titik(4, 120, muat, spd=0.0, acc=48.0),
-            buat_titik(5, 150, bongkar, spd=0.0),
-            buat_titik(6, 180, bongkar, spd=0.0),
-            buat_titik(7, 210, jalan, spd=8.5),
-            buat_titik(8, 240, jalan, spd=8.5, bat=79),
+            buat_titik(4, 300, muat, spd=0.0, acc=48.0),
+            buat_titik(5, 570, bongkar, spd=0.0),
+            buat_titik(6, 600, bongkar, spd=0.0),
+            buat_titik(7, 900, jalan, spd=8.5),
+            buat_titik(8, 930, jalan, spd=8.5, bat=79),
         ]
 
         for _ in range(2):
@@ -179,14 +179,14 @@ class TelemetriDanShiftTests(TestCase):
                 session_id=kode_sesi,
                 truck_id=self.truk1.pk,
                 points=paket,
-                events=[{"t": (awal + timedelta(seconds=200)).isoformat(), "type": "low_battery"}],
+                events=[{"t": (awal + timedelta(seconds=620)).isoformat(), "type": "low_battery"}],
             )
             self.assertEqual(balasan.status_code, 200)
             isi = balasan.json()
             self.assertEqual(isi["ack_seq"], 8)
             self.assertEqual(
                 isi["pemuatan_terakhir_ms"],
-                int((awal + timedelta(seconds=90)).timestamp() * 1000),
+                int((awal + timedelta(seconds=270)).timestamp() * 1000),
             )
             self.assertEqual(isi["areas"], data_mulai["areas"])
             self.assertEqual(isi["ritase"], 1)
@@ -285,7 +285,7 @@ class TelemetriDanShiftTests(TestCase):
 
     def test_paket_terlambat_diproses_berurutan_tanpa_menimpa_posisi_terbaru(self):
         token = self.masuk_sopir("081234567891")
-        awal = timezone.now().replace(microsecond=0) - timedelta(minutes=10)
+        awal = timezone.now().replace(microsecond=0) - timedelta(minutes=25)
         kode_sesi = self.kirim(
             "api_mulai_shift_sopir", token, truk_id=self.truk1.pk, mulai=awal.isoformat()
         ).json()["session_id"]
@@ -307,22 +307,22 @@ class TelemetriDanShiftTests(TestCase):
 
         # Paket akhir (bongkar -> keluar) datang lebih dulu sebelum paket awal (muat -> keluar).
         paket_akhir = [
-            pt(4, 120, bongkar, 0.0),
-            pt(5, 150, bongkar, 0.0),
-            pt(6, 180, jalan, 8.0),
-            pt(7, 210, jalan, 8.0),
+            pt(4, 540, bongkar, 0.0),
+            pt(5, 570, bongkar, 0.0),
+            pt(6, 900, jalan, 8.0),
+            pt(7, 930, jalan, 8.0),
         ]
         r1 = self.kirim("api_kirim_titik_sopir", token, session_id=kode_sesi, points=paket_akhir)
         self.assertEqual(r1.json()["ritase"], 0)
         st = StatusTerakhirTruk.objects.get(truk=self.truk1)
         waktu_terbaru = st.waktu_gps
 
-        # Paket awal yang terlambat masuk kemudian -> ritase tetap terhitung 1, posisi terakhir tetap t=210s.
+        # Paket awal yang terlambat masuk kemudian -> ritase tetap terhitung 1, posisi terakhir tetap t=930s.
         paket_awal_terlambat = [
             pt(0, 0, muat, 0.0),
             pt(1, 30, muat, 0.0),
-            pt(2, 60, jalan, 8.0),
-            pt(3, 90, jalan, 8.0),
+            pt(2, 180, jalan, 8.0),
+            pt(3, 210, jalan, 8.0),
         ]
         r2 = self.kirim(
             "api_kirim_titik_sopir", token, session_id=kode_sesi, points=paket_awal_terlambat
@@ -367,7 +367,7 @@ class TelemetriDanShiftTests(TestCase):
         self.assertEqual(settings.SOPIR_UPLOAD_DETIK, 5)
 
         token = self.masuk_sopir("081234567891")
-        awal = timezone.now().replace(microsecond=0) - timedelta(minutes=15)
+        awal = timezone.now().replace(microsecond=0) - timedelta(minutes=40)
         mulai = self.kirim(
             "api_mulai_shift_sopir", token, truk_id=self.truk1.pk, mulai=awal.isoformat()
         ).json()
@@ -395,26 +395,26 @@ class TelemetriDanShiftTests(TestCase):
         paket_siklus_1 = [
             pt(0, 0, muat, 0.0),
             pt(1, 30, muat, 0.0),
-            pt(2, 60, jalan, 9.0),
-            pt(3, 90, jalan, 9.0),
-            pt(4, 120, bongkar, 0.0),
-            pt(5, 150, bongkar, 0.0),
-            pt(6, 180, jalan, 9.0),
-            pt(7, 210, jalan, 9.0),
+            pt(2, 240, jalan, 9.0),
+            pt(3, 270, jalan, 9.0),
+            pt(4, 540, bongkar, 0.0),
+            pt(5, 570, bongkar, 0.0),
+            pt(6, 840, jalan, 9.0),
+            pt(7, 870, jalan, 9.0),
         ]
         r1 = self.kirim("api_kirim_titik_sopir", token, session_id=kode_sesi, points=paket_siklus_1)
         self.assertEqual(r1.json()["ritase"], 1)
         id_ritase_pertama = RitasePerjalanan.objects.get(sesi__kode=kode_sesi, urutan=1).pk
 
         paket_siklus_2 = [
-            pt(8, 240, muat, 0.0),
-            pt(9, 270, muat, 0.0),
-            pt(10, 300, jalan, 9.0),
-            pt(11, 330, jalan, 9.0),
-            pt(12, 360, bongkar, 0.0),
-            pt(13, 390, bongkar, 0.0),
-            pt(14, 420, jalan, 9.0),
-            pt(15, 450, jalan, 9.0),
+            pt(8, 1080, muat, 0.0),
+            pt(9, 1110, muat, 0.0),
+            pt(10, 1320, jalan, 9.0),
+            pt(11, 1350, jalan, 9.0),
+            pt(12, 1620, bongkar, 0.0),
+            pt(13, 1650, bongkar, 0.0),
+            pt(14, 1920, jalan, 9.0),
+            pt(15, 1950, jalan, 9.0),
         ]
         with CaptureQueriesContext(connection) as kueri_rutin:
             r2 = self.kirim(
@@ -447,7 +447,7 @@ class TelemetriDanShiftTests(TestCase):
 
     def test_bongkar_10_detik_langsung_kosong_tanpa_syarat_kecepatan_dan_tanpa_keluar(self):
         token = self.masuk_sopir("081234567891")
-        awal = timezone.now().replace(microsecond=0) - timedelta(minutes=5)
+        awal = timezone.now().replace(microsecond=0) - timedelta(minutes=15)
         kode_sesi = self.kirim(
             "api_mulai_shift_sopir", token, truk_id=self.truk1.pk, mulai=awal.isoformat()
         ).json()["session_id"]
@@ -471,10 +471,10 @@ class TelemetriDanShiftTests(TestCase):
         belum_10_detik = [
             pt(0, 0, muat, 9.5),
             pt(1, 5, muat, 9.5),
-            pt(2, 10, jalan, 11.0),
-            pt(3, 15, jalan, 11.0),
-            pt(4, 20, bongkar, 8.0),
-            pt(5, 29, bongkar, 8.0),
+            pt(2, 210, jalan, 11.0),
+            pt(3, 220, jalan, 11.0),
+            pt(4, 480, bongkar, 8.0),
+            pt(5, 489, bongkar, 8.0),
         ]
         r_tunggu = self.kirim(
             "api_kirim_titik_sopir", token, session_id=kode_sesi, points=belum_10_detik
@@ -482,10 +482,10 @@ class TelemetriDanShiftTests(TestCase):
         self.assertEqual(r_tunggu["status"], "bongkar")
         self.assertEqual(r_tunggu["ritase"], 0)
 
-        # Begitu genap >= 10 detik di dalam poligon Bongkar (t=30s), langsung menjadi 'kosong' + 1 ritase tanpa keluar poligon!
+        # Begitu genap >= 10 detik di dalam poligon Bongkar (t=490s), langsung menjadi 'kosong' + 1 ritase tanpa keluar poligon!
         genap_10_detik_dan_parkir = [
-            pt(6, 30, bongkar, 7.0),
-            pt(7, 40, bongkar, 0.0),
+            pt(6, 490, bongkar, 7.0),
+            pt(7, 500, bongkar, 0.0),
         ]
         r_selesai = self.kirim(
             "api_kirim_titik_sopir", token, session_id=kode_sesi, points=genap_10_detik_dan_parkir

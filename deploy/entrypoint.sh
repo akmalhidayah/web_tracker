@@ -20,8 +20,12 @@ PY
 fi
 
 python manage.py migrate --noinput
-python manage.py collectstatic --noinput
-python manage.py isi_master_contoh
+python manage.py collectstatic --noinput --clear
+if [ "${TRACKER_SEED_CONTOH:-false}" = "true" ]; then
+  python manage.py isi_master_contoh
+else
+  python manage.py isi_master_contoh --hanya-bila-kosong
+fi
 
 python - <<'PY'
 import os

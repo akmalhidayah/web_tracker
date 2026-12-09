@@ -4,11 +4,17 @@ from unittest.mock import MagicMock, patch
 from uuid import uuid4
 
 from django.contrib.auth import get_user_model
+from django.contrib.staticfiles import finders
+from django.core.cache import cache
+from django.core.management import call_command
+from django.db import connection
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
-from .akun_sopir import VERSI_PERSETUJUAN_SOPIR, simpan_akun_dan_penugasan_sopir
+from .akun_sopir import VERSI_PERSETUJUAN_SOPIR, atur_pin, simpan_akun_dan_penugasan_sopir, simpan_penugasan
+from .data_contoh import AREA, RUTE
+from .enkripsi import AWALAN_TERENKRIPSI
 from .integrasi_gps import (
     KesalahanIntegrasiGps,
     proses_bacaan_gps_eksternal,
@@ -152,17 +158,17 @@ class IntegrasiGpsEksternalTest(TestCase):
         self.assertTrue(hasil_vms[0].acc_nyala)
 
     def test_auto_shift_dan_perhitungan_ritase_dari_gps_kendaraan(self):
-        awal = timezone.now() - timedelta(minutes=10)
+        awal = timezone.now() - timedelta(minutes=20)
         tahapan = [
             # Masuk dan diam di Area Muat >= 10 detik
             (awal, -4.7860, 119.6500, 0),
             (awal + timedelta(seconds=15), -4.7860, 119.6500, 0),
-            # Keluar dari Area Muat menuju pelabuhan (2 titik di luar poligon sesuai histeresis anti-jitter)
-            (awal + timedelta(seconds=45), -4.7920, 119.6200, 38),
-            (awal + timedelta(seconds=75), -4.8010, 119.5650, 42),
+            # Keluar dari Area Muat menuju pelabuhan dengan durasi perjalanan realistis (< 45 m/s)
+            (awal + timedelta(seconds=180), -4.7920, 119.6200, 38),
+            (awal + timedelta(seconds=390), -4.8010, 119.5650, 42),
             # Masuk dan diam di Area Bongkar >= 10 detik -> ritase +1
-            (awal + timedelta(seconds=120), -4.8100, 119.5200, 0),
-            (awal + timedelta(seconds=135), -4.8100, 119.5200, 0),
+            (awal + timedelta(seconds=600), -4.8100, 119.5200, 0),
+            (awal + timedelta(seconds=615), -4.8100, 119.5200, 0),
         ]
 
         for waktu_titik, lat, lon, spd_kmj in tahapan:
@@ -397,3 +403,148 @@ class IntegrasiGpsEksternalTest(TestCase):
             html,
             rf'data-ekspeditur-id="{vendor_lain.pk}"[^>]*hidden>\s*<input[^>]*value="{truk_lain.pk}"',
         )
+
+    def test_kredensial_gps_tersimpan_terenkripsi_di_database_mentah(self):
+        self.vendor.gps_api_token = "tok_sangat_rahasia_98765"
+        self.vendor.gps_api_password = "SandiSubUser!2026"
+        self.vendor.save()
+        Ekspeditur.objects.filter(pk=self.vendor.pk).update(
+            gps_webhook_secret="whk_push_rahasia_54321"
+        )
+
+        with connection.cursor() as cursor:
+            cursor.execute(
+                f"SELECT gps_api_token, gps_api_password, gps_webhook_secret "
+                f"FROM {Ekspeditur._meta.db_table} WHERE id = %s",
+                [self.vendor.pk],
+            )
+            mentah_token, mentah_sandi, mentah_whk = cursor.fetchone()
+
+        for mentah, asli in (
+            (mentah_token, "tok_sangat_rahasia_98765"),
+            (mentah_sandi, "SandiSubUser!2026"),
+            (mentah_whk, "whk_push_rahasia_54321"),
+        ):
+            self.assertTrue(str(mentah).startswith(AWALAN_TERENKRIPSI))
+            self.assertNotIn(asli, str(mentah))
+
+        segar = Ekspeditur.objects.get(pk=self.vendor.pk)
+        self.assertEqual(segar.gps_api_token, "tok_sangat_rahasia_98765")
+        self.assertEqual(segar.gps_api_password, "SandiSubUser!2026")
+        self.assertEqual(segar.gps_webhook_secret, "whk_push_rahasia_54321")
+
+    def test_lompatan_jarak_mustahil_haversine_ditolak_meski_spd_klien_kecil(self):
+        # Uji pada truk mode aplikasi agar sopir HP bisa memulai sesi nyata
+        truk_hp = Truk.objects.create(
+            nomor="KL-HP01",
+            ekspeditur=self.vendor,
+            sumber_gps=Truk.SumberGps.APLIKASI,
+            aktif=True,
+        )
+        sopir_hp = Pengemudi.objects.create(
+            nama="Sopir Uji Anti Teleport",
+            ekspeditur=self.vendor,
+            nomor_hp="+6281355556666",
+            aktif=True,
+        )
+        atur_pin(sopir_hp, sopir_hp.nomor_hp, "654321")
+        simpan_penugasan(sopir_hp, {truk_hp.pk})
+        sopir_hp.refresh_from_db()
+        PersetujuanSopir.objects.create(akun=sopir_hp.akun_sopir, versi=VERSI_PERSETUJUAN_SOPIR)
+
+        login_resp = self.client.post(
+            reverse("api_masuk_sopir"),
+            {"nomor_hp": "081355556666", "pin": "654321", "instalasi": str(uuid4())},
+            content_type="application/json",
+        )
+        self.assertEqual(login_resp.status_code, 200)
+        bearer = f"Bearer {login_resp.json()['token']}"
+
+        awal = timezone.now().replace(microsecond=0) - timedelta(minutes=5)
+        mulai_resp = self.client.post(
+            reverse("api_mulai_shift_sopir"),
+            {"truk_id": truk_hp.pk, "mulai": awal.isoformat()},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=bearer,
+        )
+        self.assertEqual(mulai_resp.status_code, 201)
+        kode_sesi = mulai_resp.json()["session_id"]
+
+        # Klien nakal memalsukan spd=5.0 m/s padahal melompat ~14 km dari Muat ke Bongkar dalam 10 detik!
+        titik_manipulasi = [
+            {"seq": 0, "t": awal.isoformat(), "lat": -4.7860, "lon": 119.6500, "acc": 5.0, "spd": 0.0},
+            {"seq": 1, "t": (awal + timedelta(seconds=12)).isoformat(), "lat": -4.7860, "lon": 119.6500, "acc": 5.0, "spd": 0.0},
+            {"seq": 2, "t": (awal + timedelta(seconds=20)).isoformat(), "lat": -4.7980, "lon": 119.5850, "acc": 5.0, "spd": 5.0},
+            {"seq": 3, "t": (awal + timedelta(seconds=28)).isoformat(), "lat": -4.7980, "lon": 119.5850, "acc": 5.0, "spd": 5.0},
+            {"seq": 4, "t": (awal + timedelta(seconds=36)).isoformat(), "lat": -4.8100, "lon": 119.5200, "acc": 5.0, "spd": 0.0},
+            {"seq": 5, "t": (awal + timedelta(seconds=50)).isoformat(), "lat": -4.8100, "lon": 119.5200, "acc": 5.0, "spd": 0.0},
+        ]
+        hasil = self.client.post(
+            reverse("api_kirim_titik_sopir"),
+            {"session_id": kode_sesi, "truck_id": truk_hp.pk, "points": titik_manipulasi},
+            content_type="application/json",
+            HTTP_AUTHORIZATION=bearer,
+        )
+        self.assertEqual(hasil.status_code, 200)
+        data_hasil = hasil.json()
+        # Ritase fiktif wajib tertahan di 0 dan sesi langsung ditandai perlu_dicek
+        self.assertEqual(data_hasil["ritase"], 0)
+        self.assertTrue(data_hasil["perlu_dicek"])
+
+    def test_pemblokiran_sourcemap_symbols_dan_proteksi_unduh_apk(self):
+        cache.clear()
+        self.assertIsNone(finders.find("monitoring/unduhan/Tracker-Clinker-Tonasa.apk"))
+        self.assertIsNone(finders.find("monitoring/go/flutter.js.map"))
+        self.assertEqual(self.client.get("/go/flutter.js.map").status_code, 404)
+        self.assertEqual(self.client.get("/go/canvaskit/canvaskit.js.symbols").status_code, 404)
+
+        url_unduh = reverse("monitoring:unduh_apk")
+        for _ in range(15):
+            r = self.client.get(url_unduh)
+            if r.status_code == 404:
+                return
+            self.assertEqual(r.status_code, 200)
+            r.close()
+
+        # Permintaan ke-16 dari IP anonim yang sama ditahan rate-limit 429
+        r_batas = self.client.get(url_unduh)
+        self.assertEqual(r_batas.status_code, 429)
+
+    def test_isolasi_lintas_ekspeditur_dan_isi_master_hanya_bila_kosong(self):
+        jml_truk_awal = Truk.objects.count()
+        call_command("isi_master_contoh", hanya_bila_kosong=True)
+        self.assertEqual(Truk.objects.count(), jml_truk_awal)
+
+        vendor_asing = Ekspeditur.objects.create(
+            kode="asing",
+            nama="PT Ekspeditur Asing",
+            nama_singkat="Asing",
+        )
+        sopir_asing = Pengemudi.objects.create(
+            nama="Sopir Rahasia Asing",
+            ekspeditur=vendor_asing,
+            foto_profil=b"\xff\xd8\xff\xd9",
+        )
+        truk_asing = Truk.objects.create(nomor="AS-777", ekspeditur=vendor_asing)
+        sesi_asing = SesiShift.objects.create(
+            kode="shf_asing_01",
+            pengemudi=sopir_asing,
+            truk=truk_asing,
+            ekspeditur=vendor_asing,
+            instalasi=uuid4(),
+            mulai=timezone.now() - timedelta(hours=2),
+            selesai=timezone.now() - timedelta(hours=1),
+        )
+
+        User = get_user_model()
+        akun_kalla = User.objects.create_user(username="kalla_idor_test", password="PasswordKuat123!")
+        AksesVendor.objects.create(pengguna=akun_kalla, ekspeditur=self.vendor)
+        self.client.force_login(akun_kalla)
+
+        for url_terlarang in (
+            reverse("monitoring:foto_pengemudi", args=[sopir_asing.pk]),
+            reverse("monitoring:master_pengemudi_ubah", args=[sopir_asing.pk]),
+            reverse("monitoring:master_nomor_lambung_ubah", args=[truk_asing.pk]),
+            reverse("monitoring:detail_sesi_armada", args=[sesi_asing.kode]),
+        ):
+            self.assertEqual(self.client.get(url_terlarang).status_code, 404)

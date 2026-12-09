@@ -81,8 +81,10 @@ class AutentikasiGoogleTests(TestCase):
         self.assertContains(respons_masuk, 'id="dialog-unduh-apk"')
         self.assertContains(respons_masuk, reverse("monitoring:unduh_apk"))
         unduh = self.client.get(reverse("monitoring:unduh_apk"))
-        self.assertEqual(unduh.status_code, 302)
-        self.assertIn("Tracker-Clinker-Tonasa.apk", unduh["Location"])
+        self.assertEqual(unduh.status_code, 200)
+        self.assertIn("Tracker-Clinker-Tonasa.apk", unduh["Content-Disposition"])
+        self.assertIn("noindex", unduh["X-Robots-Tag"])
+        unduh.close()
         with self.settings(GOOGLE_CLIENT_SECRET=""):
             self.assertNotContains(self.client.get(halaman), "Masuk dengan Google")
         csrf_client = Client(enforce_csrf_checks=True)
