@@ -328,8 +328,8 @@ def _normalisasi_item_traccar_client(item: dict) -> list[dict]:
             salinan = dict(item)
             if "ignition" in atribut:
                 salinan["ignition"] = atribut["ignition"]
-            elif "motion" in atribut:
-                salinan["ignition"] = bool(atribut["motion"])
+            elif atribut.get("motion") is True:
+                salinan["ignition"] = True
             return [salinan]
         return [item]
 
