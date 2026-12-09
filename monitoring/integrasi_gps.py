@@ -81,15 +81,19 @@ _KUNCI_PLAT_NOMOR = (
 )
 
 _KUNCI_ID_PERANGKAT = (
+    "uniqueId",
+    "unique_id",
     "imei",
     "IMEI",
     "gps_sn",
     "sn",
     "device_id",
+    "deviceId",
     "devidno",
     "terminal_id",
     "gps_id",
     "vid",
+    "id",
 )
 
 _KUNCI_NOMOR_LAMBUNG = (
@@ -301,6 +305,65 @@ def _parse_akurasi_meter(item: dict) -> float:
     return AKURASI_BAWAAN_GPS_PERANGKAT_M
 
 
+def _normalisasi_item_traccar_client(item: dict) -> list[dict]:
+    """Mengurai payload bersarang Traccar Client iOS/Android (`location.coords` atau `locations[]`)."""
+    id_perangkat = (
+        item.get("device_id")
+        or item.get("deviceId")
+        or item.get("id")
+        or item.get("uniqueId")
+    )
+    daftar_loc = None
+    if isinstance(item.get("locations"), list):
+        daftar_loc = item["locations"]
+    elif isinstance(item.get("location"), dict):
+        daftar_loc = [item["location"]]
+    elif isinstance(item.get("coords"), dict):
+        daftar_loc = [item]
+
+    if not daftar_loc:
+        # Periksa atribut bersarang Traccar Server (`attributes.ignition` / `attributes.motion`)
+        atribut = item.get("attributes")
+        if isinstance(atribut, dict) and "acc" not in item and "ignition" not in item:
+            salinan = dict(item)
+            if "ignition" in atribut:
+                salinan["ignition"] = atribut["ignition"]
+            elif "motion" in atribut:
+                salinan["ignition"] = bool(atribut["motion"])
+            return [salinan]
+        return [item]
+
+    hasil_norm: list[dict] = []
+    for loc in daftar_loc:
+        if not isinstance(loc, dict):
+            continue
+        coords = loc.get("coords") if isinstance(loc.get("coords"), dict) else loc
+        spd_mps = _parse_angka(coords.get("speed"))
+        spd_kmj = max(0.0, spd_mps) * 3.6 if (spd_mps is not None and spd_mps >= 0) else 0.0
+        hdg = _parse_angka(coords.get("heading") if "heading" in coords else coords.get("course"))
+        arah = hdg if (hdg is not None and hdg >= 0) else 0.0
+        acc_m = _parse_angka(coords.get("accuracy"))
+        bergerak = loc.get("is_moving")
+        baterai_info = loc.get("battery") if isinstance(loc.get("battery"), dict) else {}
+        dicas = baterai_info.get("is_charging")
+        status_kontak = True if (bergerak is True or dicas is True or spd_kmj > 0.5) else None
+
+        datar = {
+            "device_id": id_perangkat or loc.get("device_id") or loc.get("id"),
+            "latitude": coords.get("latitude") if "latitude" in coords else coords.get("lat"),
+            "longitude": coords.get("longitude") if "longitude" in coords else coords.get("lon"),
+            "speed": round(spd_kmj, 3),
+            "heading": arah,
+            "gps_time": loc.get("timestamp") or item.get("timestamp"),
+        }
+        if acc_m is not None and acc_m > 0:
+            datar["accuracy"] = acc_m
+        if status_kontak is not None:
+            datar["ignition"] = status_kontak
+        hasil_norm.append(datar)
+    return hasil_norm or [item]
+
+
 def _ekstrak_list_kendaraan(payload: object) -> list | None:
     if isinstance(payload, list):
         return payload
@@ -324,6 +387,10 @@ def _ekstrak_list_kendaraan(payload: object) -> list | None:
                 return sub
 
     semua_kunci_kecil = set(peta_kecil.keys())
+    if ("location" in semua_kunci_kecil or "locations" in semua_kunci_kecil or "coords" in semua_kunci_kecil) and (
+        semua_kunci_kecil & {"device_id", "deviceid", "id", "uniqueid"}
+    ):
+        return [payload]
     if semua_kunci_kecil & {"lat", "latitude", "mlat"} and semua_kunci_kecil & {
         "nopol",
         "no_pol",
@@ -335,6 +402,9 @@ def _ekstrak_list_kendaraan(payload: object) -> list | None:
         "imei",
         "gps_sn",
         "device_id",
+        "deviceid",
+        "uniqueid",
+        "id",
         "vehiidno",
     }:
         return [payload]
@@ -348,9 +418,12 @@ def urai_daftar_posisi_gps(payload: object, sekarang: datetime | None = None) ->
         return []
 
     hasil: list[BacaanUnitGps] = []
-    for item in daftar_mentah:
-        if not isinstance(item, dict):
-            continue
+    daftar_terurai: list[dict] = []
+    for mentah_item in daftar_mentah:
+        if isinstance(mentah_item, dict):
+            daftar_terurai.extend(_normalisasi_item_traccar_client(mentah_item))
+
+    for item in daftar_terurai:
 
         kandidat_id: list[str] = []
         label_plat = ""
@@ -429,6 +502,9 @@ def urai_daftar_posisi_gps(payload: object, sekarang: datetime | None = None) ->
                     "GpsTime",
                     "gps_time",
                     "gpstime",
+                    "fixTime",
+                    "fix_time",
+                    "deviceTime",
                     "tgl_gps",
                     "gps_datetime",
                     "position_time",
@@ -604,7 +680,25 @@ def tarik_data_gps_eksternal(ekspeditur: Ekspeditur, daftar_nopol: list[str] | N
                         timeout=TIMEOUT_HTTP_GPS,
                         allow_redirects=False,
                     )
-                    if not isinstance(resp.status_code, int) or resp.status_code in (400, 404, 405, 415):
+                    jalur_bersih = bagian_url.path.rstrip("/").lower()
+                    if resp.status_code == 401 and jalur_bersih.endswith("/api/positions"):
+                        # Traccar Server mendukung penukaran API token ke cookie sesi lewat /api/session?token=...
+                        akar_traccar = f"{bagian_url.scheme}://{bagian_url.netloc}"
+                        token_murni, _ = _bersihkan_token_mentah(ekspeditur.gps_api_token)
+                        r_sesi = sesi_http.get(
+                            f"{akar_traccar}/api/session",
+                            params={"token": token_murni},
+                            timeout=TIMEOUT_HTTP_GPS,
+                            allow_redirects=False,
+                        )
+                        if r_sesi.status_code == 200:
+                            resp = sesi_http.get(
+                                url,
+                                headers={"Accept": "application/json"},
+                                timeout=TIMEOUT_HTTP_GPS,
+                                allow_redirects=False,
+                            )
+                    elif not isinstance(resp.status_code, int) or resp.status_code in (400, 404, 405, 415):
                         resp = sesi_http.post(
                             url,
                             json=body,
@@ -612,6 +706,58 @@ def tarik_data_gps_eksternal(ekspeditur: Ekspeditur, daftar_nopol: list[str] | N
                             timeout=TIMEOUT_HTTP_GPS,
                             allow_redirects=False,
                         )
+            if (
+                resp.status_code == 200
+                and bagian_url.path.rstrip("/").lower().endswith("/api/positions")
+            ):
+                # Perkaya daftar posisi Traccar Server (/api/positions) dengan uniqueId & name dari /api/devices
+                try:
+                    data_pos = resp.json()
+                    if isinstance(data_pos, list) and any(
+                        isinstance(p, dict) and "deviceId" in p and "uniqueId" not in p
+                        for p in data_pos
+                    ):
+                        akar_traccar = f"{bagian_url.scheme}://{bagian_url.netloc}"
+                        hdr_dev = (
+                            {"Accept": "application/json"}
+                            if sesi_http.cookies
+                            else {
+                                k: v
+                                for k, v in _header_autentikasi_token(
+                                    ekspeditur.gps_api_token, mode_easygo=False
+                                ).items()
+                                if k != "Content-Type"
+                            }
+                        )
+                        r_dev = sesi_http.get(
+                            f"{akar_traccar}/api/devices",
+                            headers=hdr_dev,
+                            timeout=TIMEOUT_HTTP_GPS,
+                            allow_redirects=False,
+                        )
+                        peta_dev = {}
+                        if r_dev.status_code == 200 and isinstance(r_dev.json(), list):
+                            for d in r_dev.json():
+                                if isinstance(d, dict) and "id" in d:
+                                    peta_dev[d["id"]] = d
+                        diperkaya = []
+                        for p in data_pos:
+                            if not isinstance(p, dict):
+                                continue
+                            salin_p = dict(p)
+                            info_d = peta_dev.get(p.get("deviceId"))
+                            if info_d:
+                                if info_d.get("uniqueId"):
+                                    salin_p["uniqueId"] = str(info_d["uniqueId"])
+                                if info_d.get("name"):
+                                    salin_p.setdefault("nopol", str(info_d["name"]))
+                            # Traccar Server menyimpan speed dalam satuan knots (1 knot = 1.852 km/jam)
+                            if "protocol" in salin_p and isinstance(salin_p.get("speed"), (int, float)):
+                                salin_p["speed"] = round(float(salin_p["speed"]) * 1.852, 3)
+                            diperkaya.append(salin_p)
+                        return urai_daftar_posisi_gps(diperkaya)
+                except Exception:
+                    pass
     except KesalahanIntegrasiGps:
         raise
     except requests.RequestException as err:

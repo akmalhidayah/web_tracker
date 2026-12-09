@@ -877,3 +877,37 @@ class IntegrasiGpsEksternalTest(TestCase):
         call_command("sinkron_gps_eksternal", "--loop", "--interval", "25", "--maks-siklus", "1", stdout=out)
         self.assertIn("interval 25 detik", out.getvalue())
         self.assertIn("berhenti dengan aman", out.getvalue())
+
+    def test_traccar_client_iphone_push_langsung_ke_webhook_lokal(self):
+        self.truk.id_gps_eksternal = "90570501"
+        self.truk.save(update_fields=["id_gps_eksternal"])
+        self.vendor.gps_webhook_secret = "whk_traccar_iphone_90570501"
+        self.vendor.save(update_fields=["gps_webhook_secret"])
+
+        url_push = f"{reverse('api_webhook_gps_eksternal', kwargs={'kode_ekspeditur': self.vendor.kode})}?token=whk_traccar_iphone_90570501"
+        sekarang_iso = timezone.now().isoformat()
+        payload_traccar_ios = {
+            "device_id": "90570501",
+            "location": {
+                "timestamp": sekarang_iso,
+                "coords": {
+                    "latitude": -4.7860,
+                    "longitude": 119.6500,
+                    "accuracy": 6.5,
+                    "speed": 10.0,
+                    "heading": 180.0,
+                },
+                "is_moving": True,
+                "battery": {"level": 0.91, "is_charging": False},
+            },
+        }
+        r = self.client.post(
+            url_push,
+            data=json.dumps(payload_traccar_ios),
+            content_type="application/json",
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.json()["unit_cocok"], 1)
+        self.assertEqual(r.json()["titik_disimpan"], 1)
+        st = StatusTerakhirTruk.objects.get(truk=self.truk)
+        self.assertAlmostEqual(st.kecepatan, 10.0, places=2)

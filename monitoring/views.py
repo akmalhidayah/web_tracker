@@ -392,12 +392,47 @@ def _ambil_token_webhook_request(request) -> str:
     auth = (request.META.get("HTTP_AUTHORIZATION") or "").strip()
     if auth.lower().startswith("bearer "):
         return auth[7:].strip()
+    token_kueri = (request.GET.get("token") or request.POST.get("token") or "").strip()
+    if token_kueri:
+        return token_kueri
     return ""
+
+
+def _urai_muatan_webhook_gps(request):
+    isi_mentah = (request.body or b"").strip()
+    tipe_konten = (request.content_type or "").lower()
+    if isi_mentah and ("json" in tipe_konten or isi_mentah.startswith((b"{", b"["))):
+        return json.loads(isi_mentah.decode("utf-8"))
+
+    # Dukungan format OsmAnd / Traccar Client query-string atau form-urlencoded (?id=90570501&lat=...&lon=...)
+    sumber = {}
+    for k, v in request.GET.items():
+        sumber[k] = v
+    for k, v in request.POST.items():
+        sumber[k] = v
+    if any(k in sumber for k in ("lat", "latitude")) and any(k in sumber for k in ("lon", "lng", "longitude")):
+        spd_mentah = sumber.get("speed")
+        # OsmAnd protocol mengirim speed dalam knots atau m/s; konversi ke km/jam bila bertipe angka
+        item_osmand = {
+            "device_id": sumber.get("id") or sumber.get("deviceid") or sumber.get("device_id") or sumber.get("uniqueId"),
+            "lat": sumber.get("lat") or sumber.get("latitude"),
+            "lon": sumber.get("lon") or sumber.get("lng") or sumber.get("longitude"),
+            "speed": sumber.get("speed", 0),
+            "heading": sumber.get("bearing") or sumber.get("heading") or sumber.get("course") or 0,
+            "accuracy": sumber.get("accuracy") or sumber.get("hdop"),
+            "timestamp": sumber.get("timestamp") or sumber.get("time"),
+            "ignition": sumber.get("ignition") or ("1" if spd_mentah not in (None, "", "0", "0.0") else None),
+        }
+        return [item_osmand]
+
+    if isi_mentah:
+        return json.loads(isi_mentah.decode("utf-8"))
+    raise ValueError("Payload kosong")
 
 
 @csrf_exempt
 @never_cache
-@require_http_methods(["POST"])
+@require_http_methods(["GET", "POST"])
 def terima_webhook_gps_eksternal(request, kode_ekspeditur):
     if len(request.body) > 1_048_576:
         return JsonResponse({"ok": False, "detail": "Ukuran payload melebihi batas 1 MB."}, status=413)
@@ -418,9 +453,9 @@ def terima_webhook_gps_eksternal(request, kode_ekspeditur):
         return JsonResponse({"ok": False, "detail": "Token autentikasi webhook tidak valid."}, status=401)
 
     try:
-        payload = json.loads(request.body.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return JsonResponse({"ok": False, "detail": "Payload wajib berupa JSON yang valid."}, status=400)
+        payload = _urai_muatan_webhook_gps(request)
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return JsonResponse({"ok": False, "detail": "Payload wajib berupa JSON atau parameter koordinat GPS yang valid."}, status=400)
 
     sekarang = timezone.now()
     daftar_bacaan = urai_daftar_posisi_gps(payload, sekarang=sekarang)
