@@ -565,6 +565,54 @@ class IntegrasiGpsEksternalTest(TestCase):
         self.assertEqual(sesi.tahap, "muat")
         self.assertFalse(sesi.perlu_dicek)
 
+    def test_batas_5_kali_salah_password_web_tahan_1_menit_khusus_ip_tersebut(self):
+        cache.clear()
+        User = get_user_model()
+        admin = User.objects.create_superuser(
+            username="admin_uji_batas",
+            email="batas@tonasa.test",
+            password="SandiBenarTonasa2026!",
+        )
+        url_masuk = reverse("monitoring:masuk")
+
+        # Pintu /admin/login/ otomatis dialihkan ke satu pintu /masuk/
+        r_admin_login = self.client.get("/admin/login/?next=/admin/")
+        self.assertRedirects(r_admin_login, f"{url_masuk}?next=%2Fadmin%2F")
+
+        # 4 kali salah pertama dari IP 203.0.113.10 masih respons form biasa (200)
+        for _ in range(4):
+            r_gagal = self.client.post(
+                url_masuk,
+                {"username": admin.username, "password": "SandiSalah!"},
+                REMOTE_ADDR="203.0.113.10",
+            )
+            self.assertEqual(r_gagal.status_code, 200)
+
+        # Percobaan gagal ke-5 dari IP 203.0.113.10 langsung ditahan 1 menit (HTTP 429)
+        r_ke5 = self.client.post(
+            url_masuk,
+            {"username": admin.username, "password": "SandiSalah!"},
+            REMOTE_ADDR="203.0.113.10",
+        )
+        self.assertEqual(r_ke5.status_code, 429)
+        self.assertEqual(r_ke5["Retry-After"], "60")
+
+        # Selama ditahan 1 menit, IP 203.0.113.10 tetap ditolak 429
+        r_ditahan = self.client.post(
+            url_masuk,
+            {"username": admin.username, "password": "SandiBenarTonasa2026!"},
+            REMOTE_ADDR="203.0.113.10",
+        )
+        self.assertEqual(r_ditahan.status_code, 429)
+
+        # Sementara itu, Admin asli dari IP lain (198.51.100.77) tetap langsung bisa masuk normal!
+        r_ip_lain = self.client.post(
+            url_masuk,
+            {"username": admin.username, "password": "SandiBenarTonasa2026!"},
+            REMOTE_ADDR="198.51.100.77",
+        )
+        self.assertEqual(r_ip_lain.status_code, 302)
+
     def test_isolasi_lintas_ekspeditur_dan_isi_master_hanya_bila_kosong(self):
         jml_truk_awal = Truk.objects.count()
         call_command("isi_master_contoh", hanya_bila_kosong=True)

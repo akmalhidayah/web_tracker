@@ -16,6 +16,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.http import FileResponse, Http404, HttpResponse
 from django.shortcuts import redirect, resolve_url
+from django.urls import reverse
 from django.utils.crypto import constant_time_compare
 from django.utils.formats import number_format
 from django.utils.http import url_has_allowed_host_and_scheme
@@ -45,6 +46,8 @@ DIREKTORI_PWA_SOPIR = "monitoring/go"
 VERSI_APK_TERBARU = "1.0.14"
 BUILD_APK_TERBARU = 16
 BATAS_UNDUH_APK_PER_JAM = 60
+BATAS_GAGAL_LOGIN_WEB = 5
+DURASI_TAHAN_LOGIN_WEB_DETIK = 60
 _AKHIRAN_PWA_TERLARANG = (".map", ".symbols")
 
 
@@ -211,10 +214,88 @@ def mulai_google_sopir(request):
     return redirect(f"https://accounts.google.com/o/oauth2/v2/auth?{parameter}")
 
 
+def _kunci_batas_login_web(request) -> str:
+    return f"batas_gagal_login_web_v1:{_identitas_ip_unduhan(request)}"
+
+
+@never_cache
+@require_http_methods(["GET", "HEAD", "POST"])
+def alihkan_login_admin(request):
+    lanjut = (request.GET.get("next") or request.POST.get("next") or "").strip()
+    aman = url_has_allowed_host_and_scheme(
+        lanjut,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    )
+    if request.user.is_authenticated:
+        if request.user.is_superuser:
+            return redirect(lanjut if aman and lanjut else "admin:index")
+        return redirect("monitoring:monitoring")
+    url_masuk = reverse("monitoring:masuk")
+    if aman and lanjut:
+        return redirect(f"{url_masuk}?{urlencode({'next': lanjut})}")
+    return redirect(url_masuk)
+
+
 class MasukTracker(LoginView):
     template_name = "monitoring/masuk.html"
     authentication_form = MasukForm
     redirect_authenticated_user = True
+
+    def post(self, request, *args, **kwargs):
+        kunci = _kunci_batas_login_web(request)
+        status_batas = cache.get(kunci)
+        sekarang_ts = time()
+        if isinstance(status_batas, dict) and status_batas.get("tahan_sampai", 0) > sekarang_ts:
+            sisa = max(1, int(round(status_batas["tahan_sampai"] - sekarang_ts)))
+            messages.error(
+                request,
+                f"Terlalu banyak percobaan gagal dari alamat IP ini. Tunggu {sisa} detik lalu coba lagi.",
+            )
+            form_kosong = self.get_form_class()(request)
+            respons = self.render_to_response(self.get_context_data(form=form_kosong), status=429)
+            respons["Retry-After"] = str(sisa)
+            return respons
+        return super().post(request, *args, **kwargs)
+
+    def form_valid(self, form):
+        cache.delete(_kunci_batas_login_web(self.request))
+        return super().form_valid(form)
+
+    def form_invalid(self, form):
+        kunci = _kunci_batas_login_web(self.request)
+        sekarang_ts = time()
+        lama = cache.get(kunci)
+        if not isinstance(lama, dict) or lama.get("jendela_sampai", 0) <= sekarang_ts:
+            jumlah = 1
+        else:
+            jumlah = int(lama.get("jumlah", 0)) + 1
+
+        if jumlah >= BATAS_GAGAL_LOGIN_WEB:
+            sampai = sekarang_ts + DURASI_TAHAN_LOGIN_WEB_DETIK
+            cache.set(
+                kunci,
+                {"jumlah": jumlah, "tahan_sampai": sampai, "jendela_sampai": sampai},
+                timeout=DURASI_TAHAN_LOGIN_WEB_DETIK,
+            )
+            messages.error(
+                self.request,
+                "Batas 5 kali percobaan gagal tercapai. Login dari alamat IP ini ditahan selama 1 menit.",
+            )
+            respons = self.render_to_response(self.get_context_data(form=form), status=429)
+            respons["Retry-After"] = str(DURASI_TAHAN_LOGIN_WEB_DETIK)
+            return respons
+
+        cache.set(
+            kunci,
+            {
+                "jumlah": jumlah,
+                "tahan_sampai": 0.0,
+                "jendela_sampai": sekarang_ts + DURASI_TAHAN_LOGIN_WEB_DETIK,
+            },
+            timeout=DURASI_TAHAN_LOGIN_WEB_DETIK,
+        )
+        return super().form_invalid(form)
 
     def get_context_data(self, **kwargs):
         return super().get_context_data(
