@@ -467,9 +467,11 @@ class IntegrasiGpsForm(forms.ModelForm):
             "Alamat HTTPS endpoint posisi kendaraan terkini (REST JSON) dari platform GPS vendor."
         )
         self.fields["gps_api_aktif"].help_text = (
-            "Aktifkan setelah URL Endpoint dan Token API diisi agar posisi unit ditarik otomatis setiap 15 detik."
+            "Aktifkan setelah URL Endpoint dan Token API diisi agar posisi unit ditarik otomatis secara berkala."
         )
         inst = self.instance
+        if not self.is_bound and inst and not inst.kredensial_gps_lengkap and not inst.gps_api_aktif:
+            self.initial["gps_api_aktif"] = True
         self.fields["token_api_baru"].help_text = (
             "Token API sudah tersimpan aman. Kosongkan bila tidak ingin mengganti token."
             if inst and inst.pk and inst.gps_api_token

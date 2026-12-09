@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone as dt_timezone
 import ipaddress
 import math
 import re
@@ -9,25 +9,96 @@ from secrets import token_hex
 from types import SimpleNamespace
 from urllib.parse import urlsplit
 from uuid import NAMESPACE_DNS, uuid5
+from zoneinfo import ZoneInfo
 
 import requests
 from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.utils import timezone
-from django.utils.timezone import localtime
 
-from .models import Ekspeditur, Pengemudi, PenugasanTruk, SesiShift, StatusTerakhirTruk, Truk
+from .models import (
+    Ekspeditur,
+    Pengemudi,
+    PenugasanTruk,
+    SesiShift,
+    StatusTerakhirTruk,
+    TahapPerjalanan,
+    Truk,
+)
 from .telemetri import (
     _serialisasi_state_mesin,
     _state_mesin_awal,
+    ambil_area_aktif,
     siarkan_perubahan_armada,
     simpan_paket_telemetri,
+    titik_dalam_poligon,
     tutup_sesi_kedaluwarsa,
 )
 
-BATAS_DIAM_TUTUP_OTOMATIS = timedelta(hours=4)
+ZONA_WIB = ZoneInfo("Asia/Jakarta")
+ZONA_WITA = ZoneInfo("Asia/Makassar")
+ZONA_WIT = ZoneInfo("Asia/Jayapura")
+
+AKURASI_BAWAAN_GPS_PERANGKAT_M = 10.0
+TIMEOUT_HTTP_GPS = (5, 12)
+BATAS_DIAM_TUTUP_OTOMATIS = timedelta(hours=6)
+BATAS_USIA_BACAAN_SESI_BARU = timedelta(hours=24)
 _CACHE_SESI_API: dict[int, tuple[str, float]] = {}
-_HOST_TERLARANG = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "db", "web", "caddy"}
+_HOST_TERLARANG = {"localhost", "127.0.0.1", "::1", "0.0.0.0", "db", "web", "caddy", "gps_worker"}
+_AKHIRAN_SATUAN_KECEPATAN = re.compile(r"\s*(?:km/h|km/jam|km/j|kmh|kph)\s*$", re.IGNORECASE)
+
+_KUNCI_PEMBUNGKUS_LIST = (
+    "Data",
+    "data",
+    "Result",
+    "result",
+    "items",
+    "vehicles",
+    "positions",
+    "units",
+    "status",
+    "infos",
+    "rows",
+    "list",
+    "records",
+    "result_data",
+)
+
+_KUNCI_PLAT_NOMOR = (
+    "NoPol",
+    "nopol",
+    "no_pol",
+    "no_polisi",
+    "plat_nomor",
+    "plat",
+    "VehicleNo",
+    "vehicle_no",
+    "plate_no",
+    "plate",
+    "car_plate",
+    "license_plate",
+    "vehiidno",
+)
+
+_KUNCI_ID_PERANGKAT = (
+    "imei",
+    "IMEI",
+    "gps_sn",
+    "sn",
+    "device_id",
+    "devidno",
+    "terminal_id",
+    "gps_id",
+    "vid",
+)
+
+_KUNCI_NOMOR_LAMBUNG = (
+    "no_lambung",
+    "nomor_lambung",
+    "hull_no",
+    "unit_no",
+    "vehicle_code",
+)
 
 
 class KesalahanIntegrasiGps(Exception):
@@ -44,6 +115,7 @@ class BacaanUnitGps:
     arah: float
     waktu_gps: datetime
     acc_nyala: bool | None
+    akurasi_meter: float = AKURASI_BAWAAN_GPS_PERANGKAT_M
 
 
 def normalisasi_kunci_unit(teks: str | None) -> str:
@@ -85,7 +157,10 @@ def _parse_angka(nilai) -> float | None:
     if isinstance(nilai, (int, float)):
         f = float(nilai)
         return f if math.isfinite(f) else None
-    teks = str(nilai).strip().replace(",", ".")
+    teks = str(nilai).strip()
+    if not teks:
+        return None
+    teks = _AKHIRAN_SATUAN_KECEPATAN.sub("", teks).strip().replace(",", ".")
     if not teks:
         return None
     try:
@@ -110,62 +185,74 @@ def _parse_koordinat(lat_mentah, lon_mentah) -> tuple[float, float] | None:
     return lat, lon
 
 
-def _parse_waktu_gps(mentah, sekarang: datetime) -> datetime:
-    if isinstance(mentah, (int, float)) and mentah > 1_000_000_000:
+def _parse_waktu_gps(mentah, sekarang: datetime, *, zona_naive=ZONA_WIB) -> datetime:
+    acuan = (
+        timezone.make_aware(sekarang, timezone.get_current_timezone())
+        if timezone.is_naive(sekarang)
+        else sekarang
+    )
+    if isinstance(mentah, (int, float)) and not isinstance(mentah, bool) and mentah > 1_000_000_000:
         ts = float(mentah)
         if ts > 1_000_000_000_000:
             ts /= 1000.0
-        dt = datetime.fromtimestamp(ts, tz=timezone.utc)
+        dt = datetime.fromtimestamp(ts, tz=dt_timezone.utc)
     elif isinstance(mentah, str) and mentah.strip():
         teks = mentah.strip()
+        zona_eksplisit = None
+        atas = teks.upper()
+        for akhiran, zona_map in (
+            (" WITA", ZONA_WITA),
+            (" WIB", ZONA_WIB),
+            (" WIT", ZONA_WIT),
+            (" UTC", dt_timezone.utc),
+            (" GMT", dt_timezone.utc),
+        ):
+            if atas.endswith(akhiran):
+                teks = teks[: -len(akhiran)].strip()
+                zona_eksplisit = zona_map
+                break
+
         dt = None
         for calon in (teks, teks.replace(" ", "T")):
+            calon_iso = calon[:-1] + "+00:00" if calon.endswith(("Z", "z")) else calon
             try:
-                dt = datetime.fromisoformat(calon.replace("Z", "+00:00"))
+                dt = datetime.fromisoformat(calon_iso)
                 break
             except ValueError:
                 continue
         if dt is None:
-            for pola in ("%d/%m/%Y %H:%M:%S", "%d-%m-%Y %H:%M:%S", "%Y/%m/%d %H:%M:%S"):
+            for pola in (
+                "%Y-%m-%d %H:%M:%S",
+                "%Y-%m-%d %H:%M:%S.%f",
+                "%d/%m/%Y %H:%M:%S",
+                "%d-%m-%Y %H:%M:%S",
+                "%Y/%m/%d %H:%M:%S",
+                "%d/%m/%Y %H:%M",
+                "%Y-%m-%d %H:%M",
+            ):
                 try:
                     dt = datetime.strptime(teks, pola)
                     break
                 except ValueError:
                     continue
         if dt is None:
-            return sekarang
+            return acuan
         if timezone.is_naive(dt):
-            dt = timezone.make_aware(dt, timezone.get_current_timezone())
+            # Server EasyGo mengirim naive timestamp dalam WIB (Asia/Jakarta, UTC+7).
+            dt = dt.replace(tzinfo=zona_eksplisit or zona_naive)
     else:
-        return sekarang
+        return acuan
 
-    if dt > sekarang + timedelta(minutes=5):
-        return sekarang
-    if dt < sekarang - timedelta(days=2):
-        return sekarang
-    return dt
-
-
-def _parse_acc(item: dict) -> bool | None:
-    for kunci in ("acc", "ACC", "ignition", "engine", "engine_status", "acc_status"):
-        if kunci in item and item[kunci] is not None:
-            val = item[kunci]
-            if isinstance(val, bool):
-                return val
-            teks = str(val).strip().upper()
-            if teks in {"1", "ON", "TRUE", "HIDUP", "ACC ON", "ACTIVE"}:
-                return True
-            if teks in {"0", "OFF", "FALSE", "MATI", "ACC OFF", "INACTIVE"}:
-                return False
-    # Bitmask s1 pada beberapa server VMS: bit 1 menandakan ACC ON
-    if "s1" in item:
-        s1 = _parse_angka(item.get("s1"))
-        if s1 is not None:
-            return bool(int(s1) & 2)
-    return None
+    dt_lokal = dt.astimezone(timezone.get_current_timezone())
+    if dt_lokal > acuan + timedelta(minutes=5):
+        return acuan
+    return dt_lokal
 
 
 def _ambil_nilai_pertama(item: dict, daftar_kunci: tuple[str, ...]):
+    for k in daftar_kunci:
+        if k in item and item[k] is not None and str(item[k]).strip() != "":
+            return item[k]
     peta_kecil = {str(k).lower(): v for k, v in item.items()}
     for k in daftar_kunci:
         val = peta_kecil.get(k.lower())
@@ -174,18 +261,89 @@ def _ambil_nilai_pertama(item: dict, daftar_kunci: tuple[str, ...]):
     return None
 
 
+def _parse_acc(item: dict) -> bool | None:
+    """Membaca status kunci kontak mesin (Acc/Ignition), BUKAN akurasi meter GPS."""
+    val = _ambil_nilai_pertama(
+        item,
+        ("Acc", "acc", "ACC", "ignition", "engine", "engine_status", "acc_status", "status_mesin"),
+    )
+    if val is not None:
+        if isinstance(val, bool):
+            return val
+        if isinstance(val, (int, float)):
+            if val == 1:
+                return True
+            if val == 0:
+                return False
+        teks = str(val).strip().upper()
+        if teks in {"1", "ON", "TRUE", "HIDUP", "ACC ON", "ACTIVE", "YA", "YES"}:
+            return True
+        if teks in {"0", "OFF", "FALSE", "MATI", "ACC OFF", "INACTIVE", "TIDAK", "NO"}:
+            return False
+
+    # Bitmask s1 pada beberapa server VMS: bit 1 menandakan ACC ON
+    if "s1" in item:
+        s1 = _parse_angka(item.get("s1"))
+        if s1 is not None:
+            return bool(int(s1) & 2)
+    return None
+
+
+def _parse_akurasi_meter(item: dict) -> float:
+    """Membaca akurasi horizontal GPS dalam meter bila tersedia; tidak pernah membaca field Acc kontak mesin."""
+    mentah = _ambil_nilai_pertama(
+        item,
+        ("accuracy", "gps_accuracy", "horizontal_accuracy", "akurasi", "hdop_meter"),
+    )
+    angka = _parse_angka(mentah)
+    if angka is not None and 0.5 <= angka <= 5000.0:
+        return round(angka, 2)
+    return AKURASI_BAWAAN_GPS_PERANGKAT_M
+
+
+def _ekstrak_list_kendaraan(payload: object) -> list | None:
+    if isinstance(payload, list):
+        return payload
+    if not isinstance(payload, dict):
+        return None
+
+    for kunci in _KUNCI_PEMBUNGKUS_LIST:
+        isi = payload.get(kunci)
+        if isinstance(isi, list):
+            return isi
+    peta_kecil = {str(k).lower(): v for k, v in payload.items()}
+    for kunci in _KUNCI_PEMBUNGKUS_LIST:
+        isi = peta_kecil.get(kunci.lower())
+        if isinstance(isi, list):
+            return isi
+    for kunci in _KUNCI_PEMBUNGKUS_LIST:
+        isi = peta_kecil.get(kunci.lower())
+        if isinstance(isi, dict):
+            sub = _ekstrak_list_kendaraan(isi)
+            if sub is not None:
+                return sub
+
+    semua_kunci_kecil = set(peta_kecil.keys())
+    if semua_kunci_kecil & {"lat", "latitude", "mlat"} and semua_kunci_kecil & {
+        "nopol",
+        "no_pol",
+        "plat_nomor",
+        "vehicleno",
+        "vehicle_no",
+        "plate_no",
+        "plate",
+        "imei",
+        "gps_sn",
+        "device_id",
+        "vehiidno",
+    }:
+        return [payload]
+    return None
+
+
 def urai_daftar_posisi_gps(payload: object, sekarang: datetime | None = None) -> list[BacaanUnitGps]:
     acuan = sekarang or timezone.now()
-    daftar_mentah = None
-    if isinstance(payload, list):
-        daftar_mentah = payload
-    elif isinstance(payload, dict):
-        for kunci in ("Data", "data", "vehicles", "units", "status", "infos", "rows", "list", "records", "result_data"):
-            if isinstance(payload.get(kunci), list):
-                daftar_mentah = payload[kunci]
-                break
-        if daftar_mentah is None and any(k in payload for k in ("lat", "latitude", "mlat", "nopol", "no_pol", "plate_no")):
-            daftar_mentah = [payload]
+    daftar_mentah = _ekstrak_list_kendaraan(payload)
     if not isinstance(daftar_mentah, list):
         return []
 
@@ -193,71 +351,112 @@ def urai_daftar_posisi_gps(payload: object, sekarang: datetime | None = None) ->
     for item in daftar_mentah:
         if not isinstance(item, dict):
             continue
+
         kandidat_id: list[str] = []
-        label_utama = ""
-        for k in (
-            "nopol",
-            "no_pol",
-            "no_polisi",
-            "plate_no",
-            "plate",
-            "car_plate",
-            "license_plate",
-            "vehiidno",
-            "vid",
-            "devidno",
-            "device_id",
-            "imei",
-            "no_lambung",
-            "hull_no",
-            "vehicle_no",
-            "unit_no",
+        label_plat = ""
+        label_cadangan = ""
+
+        # Prioritaskan ID perangkat/IMEI lalu Nomor Polisi lalu Nomor Lambung pada daftar pengenal
+        for grup_kunci, adalah_plat in (
+            (_KUNCI_ID_PERANGKAT, False),
+            (_KUNCI_PLAT_NOMOR, True),
+            (_KUNCI_NOMOR_LAMBUNG, False),
         ):
-            val = _ambil_nilai_pertama(item, (k,))
-            if val is not None:
+            for k in grup_kunci:
+                val = _ambil_nilai_pertama(item, (k,))
+                if val is None:
+                    continue
                 teks = str(val).strip()
                 norm = normalisasi_kunci_unit(teks)
-                if norm and norm not in kandidat_id:
+                if not norm:
+                    continue
+                if norm not in kandidat_id:
                     kandidat_id.append(norm)
-                    if not label_utama:
-                        label_utama = teks
+                if adalah_plat and not label_plat:
+                    label_plat = teks
+                elif not label_cadangan:
+                    label_cadangan = teks
+
         if not kandidat_id:
             continue
+        label_utama = label_plat or label_cadangan or kandidat_id[0]
 
-        lat_mentah = _ambil_nilai_pertama(item, ("lat", "latitude", "mlat", "weidu", "gps_lat", "y"))
-        lon_mentah = _ambil_nilai_pertama(item, ("lon", "lng", "longitude", "mlng", "jingdu", "gps_lon", "gps_lng", "x"))
+        lat_mentah = _ambil_nilai_pertama(
+            item,
+            ("Lat", "lat", "latitude", "Latitude", "mlat", "weidu", "gps_lat", "y"),
+        )
+        lon_mentah = _ambil_nilai_pertama(
+            item,
+            ("Lon", "Lng", "lon", "lng", "longitude", "Longitude", "mlng", "jingdu", "gps_lon", "gps_lng", "x"),
+        )
         koord = _parse_koordinat(lat_mentah, lon_mentah)
         if koord is None:
             continue
 
-        spd_mentah = _parse_angka(_ambil_nilai_pertama(item, ("speed", "spd", "kecepatan", "sp", "velocity"))) or 0.0
+        spd_mentah = (
+            _parse_angka(
+                _ambil_nilai_pertama(item, ("Speed", "speed", "spd", "kecepatan", "velocity", "sp"))
+            )
+            or 0.0
+        )
+        peta_kecil = {str(k).lower() for k in item.keys()}
         # Beberapa server VMS memakai satuan 1/10 km/j pada field `sp` bila nilainya besar
-        if "sp" in item and "speed" not in item and spd_mentah > 160:
+        if "sp" in peta_kecil and "speed" not in peta_kecil and spd_mentah > 160:
             spd_kmj = spd_mentah / 10.0
         else:
             spd_kmj = max(0.0, spd_mentah)
-        kecepatan_mps = min(44.0, round(spd_kmj / 3.6, 2))
+        # telemetri.py memproses kecepatan dalam m/s dan mengalikan 3.6 saat menampilkan km/jam di peta live
+        kecepatan_mps = min(44.5, round(spd_kmj / 3.6, 4))
 
-        arah_mentah = _parse_angka(_ambil_nilai_pertama(item, ("course", "direction", "heading", "arah", "brg", "hx"))) or 0.0
+        arah_mentah = (
+            _parse_angka(
+                _ambil_nilai_pertama(
+                    item,
+                    ("Direction", "direction", "Course", "course", "Heading", "heading", "arah", "brg", "bearing", "hx"),
+                )
+            )
+            or 0.0
+        )
         arah = round(arah_mentah % 360.0, 1)
 
-        waktu_mentah = _ambil_nilai_pertama(
-            item,
-            ("gps_time", "gpstime", "tgl_gps", "gt", "datetime", "time", "last_update", "timestamp"),
-        )
-        waktu_gps = _parse_waktu_gps(waktu_mentah, acuan)
+        waktu_utc_mentah = _ambil_nilai_pertama(item, ("GpsTimeUtc", "gps_time_utc", "gpstime_utc", "utc_time"))
+        if waktu_utc_mentah is not None:
+            waktu_gps = _parse_waktu_gps(waktu_utc_mentah, acuan, zona_naive=dt_timezone.utc)
+        else:
+            waktu_mentah = _ambil_nilai_pertama(
+                item,
+                (
+                    "GpsTime",
+                    "gps_time",
+                    "gpstime",
+                    "tgl_gps",
+                    "gps_datetime",
+                    "position_time",
+                    "device_time",
+                    "gt",
+                    "datetime",
+                    "time",
+                    "last_update",
+                    "server_time",
+                    "timestamp",
+                ),
+            )
+            waktu_gps = _parse_waktu_gps(waktu_mentah, acuan, zona_naive=ZONA_WIB)
+
         acc = _parse_acc(item)
+        akurasi_m = _parse_akurasi_meter(item)
 
         hasil.append(
             BacaanUnitGps(
                 pengenal=tuple(kandidat_id),
-                label_unit=label_utama or kandidat_id[0],
+                label_unit=label_utama,
                 lat=koord[0],
                 lon=koord[1],
                 kecepatan_mps=kecepatan_mps,
                 arah=arah,
                 waktu_gps=waktu_gps,
                 acc_nyala=acc,
+                akurasi_meter=akurasi_m,
             )
         )
     return hasil
@@ -279,7 +478,7 @@ def _login_sesi_subuser(ekspeditur: Ekspeditur, base_url: str, sesi_http: reques
     resp = sesi_http.post(
         url_login,
         data={"account": ekspeditur.gps_api_username.strip(), "password": ekspeditur.gps_api_password},
-        timeout=10,
+        timeout=TIMEOUT_HTTP_GPS,
         allow_redirects=False,
     )
     if resp.status_code != 200:
@@ -296,21 +495,45 @@ def _login_sesi_subuser(ekspeditur: Ekspeditur, base_url: str, sesi_http: reques
     return token_sesi.strip()
 
 
-def _header_autentikasi_token(token_mentah: str, host: str) -> dict[str, str]:
-    bersih = token_mentah.strip()
+def _apakah_endpoint_easygo(url: str, penyedia: str = "") -> bool:
+    bagian = urlsplit(url)
+    host = (bagian.hostname or "").lower()
+    jalur = (bagian.path or "").lower()
+    nama_penyedia = (penyedia or "").lower()
+    return (
+        "easygo" in host
+        or "easygo" in nama_penyedia
+        or "lastposition" in jalur
+    )
+
+
+def _bersihkan_token_mentah(token_mentah: str) -> tuple[str, bool]:
+    bersih = (token_mentah or "").strip()
+    rendah = bersih.lower()
+    if rendah.startswith("bearer "):
+        return bersih[7:].strip(), True
+    if rendah.startswith("token:"):
+        return bersih[6:].strip(), False
+    if rendah.startswith("token "):
+        return bersih[6:].strip(), False
+    return bersih, False
+
+
+def _header_autentikasi_token(token_mentah: str, *, mode_easygo: bool) -> dict[str, str]:
+    nilai, eksplisit_bearer = _bersihkan_token_mentah(token_mentah)
     headers = {
         "Accept": "application/json",
         "Content-Type": "application/json",
     }
-    if bersih.lower().startswith("bearer "):
-        nilai = bersih[7:].strip()
+    if eksplisit_bearer:
         headers["Authorization"] = f"Bearer {nilai}"
         headers["Token"] = nilai
-    elif "easygo" in host.lower():
-        headers["Token"] = bersih
+    elif mode_easygo:
+        headers["Token"] = nilai
     else:
-        headers["Token"] = bersih
-        headers["Authorization"] = f"Bearer {bersih}"
+        headers["Token"] = nilai
+        headers["Authorization"] = f"Bearer {nilai}"
+        headers["X-API-Key"] = nilai
     return headers
 
 
@@ -319,7 +542,7 @@ def tarik_data_gps_eksternal(ekspeditur: Ekspeditur, daftar_nopol: list[str] | N
         raise KesalahanIntegrasiGps("URL Endpoint atau kredensial API GPS untuk ekspeditur ini belum dilengkapi.")
     url = validasi_url_gps_eksternal(ekspeditur.gps_api_url)
     bagian_url = urlsplit(url)
-    host = bagian_url.hostname or ""
+    mode_easygo = _apakah_endpoint_easygo(url, ekspeditur.gps_penyedia)
 
     try:
         with requests.Session() as sesi_http:
@@ -334,21 +557,61 @@ def tarik_data_gps_eksternal(ekspeditur: Ekspeditur, daftar_nopol: list[str] | N
                 params = {"jsession": token_sesi, "toMap": "2"}
                 if daftar_nopol:
                     params["vehiIdno"] = ",".join(daftar_nopol)
-                resp = sesi_http.get(url_status, params=params, timeout=12, allow_redirects=False)
+                resp = sesi_http.get(
+                    url_status,
+                    params=params,
+                    timeout=TIMEOUT_HTTP_GPS,
+                    allow_redirects=False,
+                )
                 if resp.status_code == 200:
                     data = resp.json()
                     if isinstance(data, dict) and data.get("result") == 5:
                         _CACHE_SESI_API.pop(ekspeditur.pk, None)
                         token_sesi = _login_sesi_subuser(ekspeditur, url, sesi_http)
                         params["jsession"] = token_sesi
-                        resp = sesi_http.get(url_status, params=params, timeout=12, allow_redirects=False)
+                        resp = sesi_http.get(
+                            url_status,
+                            params=params,
+                            timeout=TIMEOUT_HTTP_GPS,
+                            allow_redirects=False,
+                        )
             else:
-                headers = _header_autentikasi_token(ekspeditur.gps_api_token, host)
+                headers = _header_autentikasi_token(ekspeditur.gps_api_token, mode_easygo=mode_easygo)
+                headers_get = {k: v for k, v in headers.items() if k != "Content-Type"}
                 body = {"list_nopol": daftar_nopol} if daftar_nopol else {}
-                resp = sesi_http.post(url, json=body, headers=headers, timeout=12, allow_redirects=False)
-                if resp.status_code in (404, 405):
-                    headers_get = {k: v for k, v in headers.items() if k != "Content-Type"}
-                    resp = sesi_http.get(url, headers=headers_get, timeout=12, allow_redirects=False)
+
+                if mode_easygo:
+                    # EasyGo Open API membutuhkan HTTP POST dengan body JSON {} dan header Token
+                    resp = sesi_http.post(
+                        url,
+                        json=body,
+                        headers=headers,
+                        timeout=TIMEOUT_HTTP_GPS,
+                        allow_redirects=False,
+                    )
+                    if not isinstance(resp.status_code, int) or resp.status_code in (404, 405):
+                        resp = sesi_http.get(
+                            url,
+                            headers=headers_get,
+                            timeout=TIMEOUT_HTTP_GPS,
+                            allow_redirects=False,
+                        )
+                else:
+                    # Vendor umum: coba GET terlebih dahulu, lalu fallback otomatis ke POST JSON {} bila 404/405
+                    resp = sesi_http.get(
+                        url,
+                        headers=headers_get,
+                        timeout=TIMEOUT_HTTP_GPS,
+                        allow_redirects=False,
+                    )
+                    if not isinstance(resp.status_code, int) or resp.status_code in (400, 404, 405, 415):
+                        resp = sesi_http.post(
+                            url,
+                            json=body,
+                            headers=headers,
+                            timeout=TIMEOUT_HTTP_GPS,
+                            allow_redirects=False,
+                        )
     except KesalahanIntegrasiGps:
         raise
     except requests.RequestException as err:
@@ -367,26 +630,38 @@ def tarik_data_gps_eksternal(ekspeditur: Ekspeditur, daftar_nopol: list[str] | N
         raise KesalahanIntegrasiGps("Respons API penyedia GPS bukan format JSON yang valid.") from err
 
     if isinstance(payload, dict):
-        kode_err = payload.get("ResponseCode") or payload.get("code")
-        if kode_err not in (None, 0, 1, 200, "0", "1", "200", "OK", "ok"):
-            pesan = payload.get("ResponseMsg") or payload.get("message") or f"Kode {kode_err}"
-            raise KesalahanIntegrasiGps(f"API penyedia GPS menolak permintaan: {pesan}")
+        ada_response_code = "ResponseCode" in payload
+        kode_err = payload["ResponseCode"] if ada_response_code else payload.get("code")
+        pesan_resp = str(payload.get("ResponseMsg") or payload.get("message") or "").strip()
+        # EasyGo mengembalikan HTTP 200 dengan ResponseCode=0 & Data=null saat Token tidak valid
+        if ada_response_code and kode_err in (0, "0") and _ekstrak_list_kendaraan(payload) is None:
+            if pesan_resp.lower() not in {"", "ok", "success", "berhasil", "no data"}:
+                raise KesalahanIntegrasiGps(f"API penyedia GPS menolak permintaan: {pesan_resp}")
+        if kode_err not in (None, 0, 1, 200, "0", "1", "200", "OK", "ok", True):
+            raise KesalahanIntegrasiGps(
+                f"API penyedia GPS menolak permintaan: {pesan_resp or f'Kode {kode_err}'}"
+            )
 
     return urai_daftar_posisi_gps(payload)
 
 
 def peta_pencocokan_truk_gps(ekspeditur: Ekspeditur) -> dict[str, Truk]:
-    daftar_truk = (
-        Truk.objects.filter(ekspeditur=ekspeditur, aktif=True)
-        .select_related("ekspeditur", "pengemudi_tetap")
-        .order_by("pk")
-    )
+    if not ekspeditur.aktif:
+        return {}
+    daftar_truk = [
+        truk
+        for truk in (
+            Truk.objects.filter(ekspeditur=ekspeditur, aktif=True)
+            .select_related("ekspeditur", "pengemudi_tetap")
+            .order_by("pk")
+        )
+        if truk.pakai_gps_perangkat
+    ]
     peta: dict[str, Truk] = {}
-    for truk in daftar_truk:
-        if not truk.pakai_gps_perangkat:
-            continue
-        for mentah in (truk.id_gps_eksternal, truk.plat, truk.nomor):
-            kunci = normalisasi_kunci_unit(mentah)
+    # Prioritas 1: ID Alat / IMEI khusus, Prioritas 2: Nomor Polisi (termasuk normalisasi tanpa spasi), Prioritas 3: Nomor Lambung
+    for atribut in ("id_gps_eksternal", "plat", "nomor"):
+        for truk in daftar_truk:
+            kunci = normalisasi_kunci_unit(getattr(truk, atribut, ""))
             if kunci and kunci not in peta:
                 peta[kunci] = truk
     return peta
@@ -433,10 +708,22 @@ def _tentukan_pengemudi_untuk_truk_gps(truk: Truk) -> Pengemudi:
     return sopir_unit
 
 
-def _tutup_sesi_gps_bila_perlu(sesi: SesiShift, bacaan: BacaanUnitGps, sekarang: datetime) -> bool:
-    hari_mulai = localtime(sesi.mulai).date()
-    hari_bacaan = localtime(bacaan.waktu_gps).date()
-    ganti_hari = hari_bacaan > hari_mulai
+def _boleh_tutup_sesi_gps_parkir_lama(
+    sesi: SesiShift,
+    bacaan: BacaanUnitGps,
+    sekarang: datetime,
+    daftar_area,
+) -> bool:
+    """
+    Sesi GPS eksternal berjalan kontinu tanpa pemotongan jam shift / pergantian hari.
+    Sesi hanya ditutup rapi apabila truk benar-benar parkir mesin mati dalam waktu sangat lama,
+    berstatus KOSONG (tidak sedang mengangkut muatan / habis muat), dan berada di luar poligon area.
+    """
+    if sesi.tahap != TahapPerjalanan.KOSONG:
+        return False
+    state_mentah = sesi.state_mesin if isinstance(sesi.state_mesin, dict) else {}
+    if state_mentah.get("siklus_muat") is not None or state_mentah.get("masuk_area") is not None:
+        return False
 
     terakhir = sesi.waktu_titik_terakhir or sesi.mulai
     diam_lama = (
@@ -444,8 +731,13 @@ def _tutup_sesi_gps_bila_perlu(sesi: SesiShift, bacaan: BacaanUnitGps, sekarang:
         and bacaan.acc_nyala is False
         and bacaan.kecepatan_mps < 0.5
     )
-    if not (ganti_hari or diam_lama):
+    if not diam_lama:
         return False
+
+    for area in daftar_area:
+        if area.jenis in (AreaOperasiJenis_MUAT := "muat", "bongkar"):
+            if titik_dalam_poligon(bacaan.lat, bacaan.lon, area.poligon):
+                return False
 
     waktu_tutup = terakhir if terakhir >= sesi.mulai else sesi.mulai
     sesi.selesai = min(sekarang, max(sesi.mulai, waktu_tutup))
@@ -463,7 +755,15 @@ def proses_bacaan_gps_eksternal(
     acuan = sekarang or timezone.now()
     tutup_sesi_kedaluwarsa(acuan)
     peta_truk = peta_pencocokan_truk_gps(ekspeditur)
+    if not peta_truk:
+        return {
+            "terbaca_api": len(daftar_bacaan),
+            "unit_cocok": 0,
+            "titik_disimpan": 0,
+            "sesi_baru": 0,
+        }
 
+    daftar_area = ambil_area_aktif()
     cocok = 0
     titik_masuk = 0
     sesi_dibuka = 0
@@ -480,64 +780,83 @@ def proses_bacaan_gps_eksternal(
         truk_sudah_diproses.add(truk.pk)
         cocok += 1
 
-        with transaction.atomic():
-            truk_kunci = Truk.objects.select_for_update().get(pk=truk.pk)
-            sesi = (
-                SesiShift.objects.select_for_update()
-                .select_related("pengemudi", "truk")
-                .filter(truk=truk_kunci, selesai__isnull=True)
-                .first()
-            )
-            if sesi is not None and _tutup_sesi_gps_bila_perlu(sesi, bacaan, acuan):
-                sesi = None
-
-            if sesi is None:
-                # Jangan membuka sesi baru bila kontak mesin mati dan kendaraan diam total
-                if bacaan.acc_nyala is False and bacaan.kecepatan_mps < 0.8:
-                    continue
-                pengemudi = _tentukan_pengemudi_untuk_truk_gps(truk_kunci)
-                instalasi = uuid5(NAMESPACE_DNS, f"gps-perangkat.tonasa.truk.{truk_kunci.pk}")
-                try:
-                    sesi = SesiShift.objects.create(
-                        kode=f"gps_{token_hex(8)}",
-                        pengemudi=pengemudi,
-                        truk=truk_kunci,
-                        ekspeditur=ekspeditur,
-                        instalasi=instalasi,
-                        mulai=min(acuan, bacaan.waktu_gps),
-                        simulasi=False,
-                        state_mesin=_serialisasi_state_mesin(_state_mesin_awal()),
-                    )
-                    sesi_dibuka += 1
-                except IntegrityError:
+        try:
+            with transaction.atomic():
+                truk_kunci = (
+                    Truk.objects.select_for_update()
+                    .select_related("ekspeditur", "pengemudi_tetap")
+                    .filter(pk=truk.pk, ekspeditur=ekspeditur, aktif=True)
+                    .first()
+                )
+                if truk_kunci is None or not truk_kunci.pakai_gps_perangkat:
                     continue
 
-            # Hindari duplikasi titik dengan timestamp yang sama persis dari cache polling API
-            if sesi.waktu_titik_terakhir is not None and bacaan.waktu_gps <= sesi.waktu_titik_terakhir:
-                continue
+                sesi = (
+                    SesiShift.objects.select_for_update()
+                    .select_related("pengemudi", "truk")
+                    .filter(truk=truk_kunci, selesai__isnull=True)
+                    .first()
+                )
+                if sesi is not None:
+                    # Anti-Double Counting: bila truk masih memiliki sesi aktif dari aplikasi HP (shf_*),
+                    # jangan menyuntikkan titik GPS eksternal atau membuka sesi kembar.
+                    if not sesi.kode.startswith("gps_"):
+                        continue
+                    if _boleh_tutup_sesi_gps_parkir_lama(sesi, bacaan, acuan, daftar_area):
+                        sesi = None
 
-            seq_baru = max(0, sesi.ack_seq + 1)
-            akun_semu = SimpleNamespace(pengemudi_id=sesi.pengemudi_id)
-            hasil, galat, status_http = simpan_paket_telemetri(
-                akun_semu,
-                kode_sesi=sesi.kode,
-                truk_id=truk_kunci.pk,
-                titik=[
-                    {
-                        "seq": seq_baru,
-                        "t": bacaan.waktu_gps,
-                        "lat": bacaan.lat,
-                        "lon": bacaan.lon,
-                        "acc": 8.0,
-                        "spd": bacaan.kecepatan_mps,
-                        "brg": bacaan.arah,
-                        "bat": None,
-                        "chg": bacaan.acc_nyala,
-                    }
-                ],
-            )
-            if status_http == 200 and hasil is not None and not galat:
-                titik_masuk += 1
+                if sesi is None:
+                    # Jangan membuka sesi baru dari posisi cache kadaluwarsa (>24 jam) atau saat mesin mati & diam
+                    if bacaan.waktu_gps < acuan - BATAS_USIA_BACAAN_SESI_BARU:
+                        continue
+                    if bacaan.acc_nyala is False and bacaan.kecepatan_mps < 0.8:
+                        continue
+                    pengemudi = _tentukan_pengemudi_untuk_truk_gps(truk_kunci)
+                    instalasi = uuid5(NAMESPACE_DNS, f"gps-perangkat.tonasa.truk.{truk_kunci.pk}")
+                    try:
+                        sesi = SesiShift.objects.create(
+                            kode=f"gps_{token_hex(8)}",
+                            pengemudi=pengemudi,
+                            truk=truk_kunci,
+                            ekspeditur=ekspeditur,
+                            instalasi=instalasi,
+                            mulai=min(acuan, bacaan.waktu_gps),
+                            simulasi=False,
+                            state_mesin=_serialisasi_state_mesin(_state_mesin_awal()),
+                        )
+                        sesi_dibuka += 1
+                    except IntegrityError:
+                        continue
+
+                # Hindari duplikasi titik dengan timestamp yang sama/mundur dari cache polling API
+                if sesi.waktu_titik_terakhir is not None and bacaan.waktu_gps <= sesi.waktu_titik_terakhir:
+                    continue
+
+                seq_baru = max(0, sesi.ack_seq + 1)
+                akun_semu = SimpleNamespace(pengemudi_id=sesi.pengemudi_id, _internal_gps_eksternal=True)
+                hasil, galat, status_http = simpan_paket_telemetri(
+                    akun_semu,
+                    kode_sesi=sesi.kode,
+                    truk_id=truk_kunci.pk,
+                    titik=[
+                        {
+                            "seq": seq_baru,
+                            "t": bacaan.waktu_gps,
+                            "lat": bacaan.lat,
+                            "lon": bacaan.lon,
+                            "acc": bacaan.akurasi_meter,
+                            "spd": bacaan.kecepatan_mps,
+                            "brg": bacaan.arah,
+                            "bat": None,
+                            "chg": bacaan.acc_nyala,
+                        }
+                    ],
+                )
+                if status_http == 200 and hasil is not None and not galat:
+                    titik_masuk += 1
+        except Exception:
+            # Jangan pernah menghentikan sinkronisasi unit lain bila terjadi anomali pada 1 unit
+            continue
 
     if titik_masuk or sesi_dibuka:
         siarkan_perubahan_armada()
@@ -552,14 +871,9 @@ def proses_bacaan_gps_eksternal(
 
 def sinkronkan_gps_ekspeditur(ekspeditur: Ekspeditur) -> dict[str, object]:
     sekarang = timezone.now()
-    peta_truk = peta_pencocokan_truk_gps(ekspeditur)
-    daftar_plat = [
-        (t.id_gps_eksternal or t.plat).strip()
-        for t in {v.pk: v for v in peta_truk.values()}.values()
-        if (t.id_gps_eksternal or t.plat).strip()
-    ]
     try:
-        daftar_bacaan = tarik_data_gps_eksternal(ekspeditur, daftar_nopol=daftar_plat or None)
+        # Tarik seluruh unit pada token vendor (body JSON {}) lalu cocokkan lokal dengan normalisasi plat/IMEI
+        daftar_bacaan = tarik_data_gps_eksternal(ekspeditur)
         ringkasan = proses_bacaan_gps_eksternal(ekspeditur, daftar_bacaan, sekarang=sekarang)
         contoh_unit = [b.label_unit for b in daftar_bacaan[:6]]
         status_teks = (
@@ -610,7 +924,7 @@ def tes_koneksi_gps_eksternal(ekspeditur: Ekspeditur) -> dict[str, object]:
 
 def sinkronkan_semua_gps_eksternal_aktif() -> list[tuple[str, str]]:
     hasil: list[tuple[str, str]] = []
-    daftar = Ekspeditur.objects.filter(aktif=True, gps_api_aktif=True)
+    daftar = Ekspeditur.objects.filter(aktif=True, gps_api_aktif=True).order_by("pk")
     for eksp in daftar:
         if not eksp.kredensial_gps_lengkap:
             continue

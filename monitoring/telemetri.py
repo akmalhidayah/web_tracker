@@ -223,12 +223,16 @@ def kualitas_titik_buruk(akurasi, kecepatan):
 def tutup_sesi_kedaluwarsa(sekarang=None):
     waktu = sekarang or timezone.now()
     batas = timedelta(hours=settings.BATAS_SESI_JAM)
-    return SesiShift.objects.filter(
-        selesai__isnull=True,
-        mulai__lte=waktu - batas,
-    ).update(
-        selesai=F("mulai") + batas,
-        cara_selesai=SesiShift.CaraSelesai.OTOMATIS,
+    return (
+        SesiShift.objects.filter(
+            selesai__isnull=True,
+            mulai__lte=waktu - batas,
+        )
+        .exclude(kode__startswith="gps_")
+        .update(
+            selesai=F("mulai") + batas,
+            cara_selesai=SesiShift.CaraSelesai.OTOMATIS,
+        )
     )
 
 
@@ -276,6 +280,18 @@ def mulai_shift_sopir(akun, *, truk_id, instalasi, waktu_mulai=None, simulasi=Fa
                 409,
             )
 
+        sesi_truk_aktif = (
+            SesiShift.objects.select_for_update()
+            .filter(truk=truk, selesai__isnull=True)
+            .first()
+        )
+        if sesi_truk_aktif is not None and sesi_truk_aktif.kode.startswith("gps_"):
+            return (
+                None,
+                "Unit ini sedang memiliki sesi aktif dari alat GPS kendaraan. Perekaman ganda dari HP dinonaktifkan agar ritase tidak terhitung dua kali.",
+                409,
+            )
+
         sesi_sopir = (
             SesiShift.objects.select_for_update()
             .select_related("truk")
@@ -283,11 +299,17 @@ def mulai_shift_sopir(akun, *, truk_id, instalasi, waktu_mulai=None, simulasi=Fa
             .first()
         )
         if sesi_sopir is not None:
+            if sesi_sopir.kode.startswith("gps_"):
+                return (
+                    None,
+                    "Pengemudi ini sedang tercatat pada sesi aktif alat GPS kendaraan.",
+                    409,
+                )
             if sesi_sopir.truk_id == truk.pk and sesi_sopir.simulasi == bool(simulasi):
                 return sesi_sopir, None, 200
             return None, "Selesaikan sesi aktif sebelumnya terlebih dahulu.", 409
 
-        if SesiShift.objects.select_for_update().filter(truk=truk, selesai__isnull=True).exists():
+        if sesi_truk_aktif is not None:
             return None, "Nomor lambung ini sedang digunakan pada sesi aktif lain.", 409
 
         mulai = _normalisasi_waktu_mulai(waktu_mulai, sekarang)
@@ -343,6 +365,8 @@ def selesai_shift_sopir(akun, *, kode_sesi, waktu_selesai=None, otomatis=False):
         )
         if sesi is None:
             return None, "Sesi shift tidak ditemukan.", 404
+        if sesi.kode.startswith("gps_"):
+            return None, "Sesi alat GPS kendaraan dikelola otomatis oleh server.", 409
         if sesi.selesai is not None:
             if (
                 sesi.cara_selesai == SesiShift.CaraSelesai.OTOMATIS
@@ -714,6 +738,8 @@ def simpan_paket_telemetri(
         )
         if sesi is None:
             return None, "Sesi shift tidak ditemukan.", 404
+        if sesi.kode.startswith("gps_") and not getattr(akun, "_internal_gps_eksternal", False):
+            return None, "Sesi alat GPS kendaraan dikelola otomatis oleh server.", 409
         if sesi.simulasi and not getattr(settings, "SOPIR_IZINKAN_SIMULASI", False):
             return None, "Pelacakan simulasi tidak diproses pada server operasional.", 403
         if truk_id is not None and sesi.truk_id != truk_id:
@@ -1085,14 +1111,19 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
             if sesi_acuan is not None and sesi_acuan.pengemudi_id
             else (st.pengemudi if st is not None and st.pengemudi else sopir_tetap)
         )
-        nama_sopir = sopir_acuan.nama if sopir_acuan is not None else None
-        foto_sopir = url_foto_pengemudi(sopir_acuan)
         sumber_gps = (
             "perangkat"
             if (sesi_acuan is not None and sesi_acuan.kode.startswith("gps_"))
             or unit.pakai_gps_perangkat
             else "aplikasi"
         )
+        nama_mentah = (sopir_acuan.nama or "").strip() if sopir_acuan is not None else ""
+        nama_sopir = (
+            nama_mentah
+            if nama_mentah
+            else (f"Unit GPS · {unit.nomor}" if sumber_gps == "perangkat" else None)
+        )
+        foto_sopir = url_foto_pengemudi(sopir_acuan)
         mulai_iso = localtime(sesi_acuan.mulai).isoformat() if sesi_acuan is not None else None
         selesai_iso = (
             localtime(sesi_acuan.selesai).isoformat()
@@ -1166,6 +1197,14 @@ def data_monitoring_armada(ekspeditur=None, *, sertakan_geometri=True):
     return hasil
 
 
+def _nama_pengemudi_sesi(sesi) -> str:
+    sopir = getattr(sesi, "pengemudi", None) if getattr(sesi, "pengemudi_id", None) else None
+    nama = (getattr(sopir, "nama", None) or "").strip()
+    if nama:
+        return nama
+    return f"Unit GPS · {sesi.truk.nomor}"
+
+
 def ringkasan_sesi_shift(sesi):
     mulai = localtime(sesi.mulai)
     selesai = localtime(sesi.selesai)
@@ -1173,7 +1212,7 @@ def ringkasan_sesi_shift(sesi):
     kapasitas = float(sesi.truk.kapasitas) if sesi.truk.kapasitas is not None else 30.0
     return {
         "kode": sesi.kode,
-        "pengemudi": sesi.pengemudi.nama,
+        "pengemudi": _nama_pengemudi_sesi(sesi),
         "nomor": sesi.truk.nomor,
         "mulai": mulai,
         "selesai": selesai,
@@ -1309,7 +1348,7 @@ def sesi_shift_harian(tanggal, kode_ekspeditur=None, cari="", nama_ekspeditur=No
     peta_nama = nama_ekspeditur or {}
     daftar_sesi = []
     for sesi in qs:
-        nama_sopir = sesi.pengemudi.nama
+        nama_sopir = _nama_pengemudi_sesi(sesi)
         nomor = sesi.truk.nomor
         if kata and kata not in nama_sopir.casefold() and kata not in nomor.casefold():
             continue
@@ -1374,7 +1413,7 @@ def kartu_sesi_armada_harian(
     peta_nama = nama_ekspeditur or {}
     sesi_aktif_terpilih = []
     for sesi in qs_aktif:
-        nama_sopir = sesi.pengemudi.nama
+        nama_sopir = _nama_pengemudi_sesi(sesi)
         nomor = sesi.truk.nomor
         if kata and kata not in nama_sopir.casefold() and kata not in nomor.casefold():
             continue
@@ -1406,7 +1445,7 @@ def kartu_sesi_armada_harian(
             {
                 "kode": sesi.kode,
                 "aktif": True,
-                "pengemudi": sesi.pengemudi.nama,
+                "pengemudi": _nama_pengemudi_sesi(sesi),
                 "nomor": sesi.truk.nomor,
                 "ekspeditur": label_vendor,
                 "ekspeditur_lengkap": sesi.ekspeditur.nama,

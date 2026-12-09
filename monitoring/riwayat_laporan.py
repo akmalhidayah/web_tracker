@@ -1,10 +1,10 @@
 from datetime import date, datetime, time, timedelta
 
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.utils import timezone
 from django.utils.timezone import localtime
 
-from .models import Ekspeditur, LaporanHarianEkspeditur, SesiShift, Truk
+from .models import Ekspeditur, LaporanHarianEkspeditur, RitasePerjalanan, SesiShift, Truk
 from .telemetri import tutup_sesi_kedaluwarsa
 
 BULAN_PENDEK = (
@@ -62,12 +62,31 @@ def rekap_sistem_harian(tanggal, ekspeditur=None):
     akhir = awal + timedelta(days=1)
 
     truk_qs = Truk.objects.filter(aktif=True, ekspeditur__aktif=True)
-    sesi_qs = SesiShift.objects.filter(
-        simulasi=False, mulai__gte=awal, mulai__lt=akhir
+    sesi_qs = (
+        SesiShift.objects.filter(simulasi=False, mulai__gte=awal, mulai__lt=akhir)
+        .exclude(kode__startswith="gps_")
+        .select_related("truk", "ekspeditur")
+    )
+    sesi_gps_qs = SesiShift.objects.filter(
+        Q(mulai__gte=awal, mulai__lt=akhir)
+        | Q(
+            mulai__lt=awal,
+            waktu_titik_terakhir__gte=awal,
+        ),
+        simulasi=False,
+        kode__startswith="gps_",
     ).select_related("truk", "ekspeditur")
+    ritase_gps_qs = RitasePerjalanan.objects.filter(
+        sesi__simulasi=False,
+        sesi__kode__startswith="gps_",
+        keluar_bongkar__gte=awal,
+        keluar_bongkar__lt=akhir,
+    ).select_related("sesi__ekspeditur", "truk")
     if ekspeditur is not None:
         truk_qs = truk_qs.filter(ekspeditur=ekspeditur)
         sesi_qs = sesi_qs.filter(ekspeditur=ekspeditur)
+        sesi_gps_qs = sesi_gps_qs.filter(ekspeditur=ekspeditur)
+        ritase_gps_qs = ritase_gps_qs.filter(sesi__ekspeditur=ekspeditur)
 
     armada_per_kode = {
         baris["ekspeditur__kode"]: baris["jumlah"]
@@ -103,6 +122,55 @@ def rekap_sistem_harian(tanggal, ekspeditur=None):
         kapasitas = float(sesi.truk.kapasitas) if sesi.truk.kapasitas is not None else 30.0
         entri["volume_estimasi"] += round(sesi.ritase * kapasitas)
         entri["_truk_unik"].add(sesi.truk_id)
+
+    sesi_gps_punya_rincian = set()
+    for rit in ritase_gps_qs:
+        sesi_gps_punya_rincian.add(rit.sesi_id)
+        kode = rit.sesi.ekspeditur.kode
+        entri = per_kode.setdefault(
+            kode,
+            {
+                "armada_aktif": armada_per_kode.get(kode, 0),
+                "operasi": 0,
+                "sesi": 0,
+                "ritase": 0,
+                "volume_estimasi": 0,
+                "_truk_unik": set(),
+            },
+        )
+        ton = (
+            float(rit.ton_estimasi)
+            if rit.ton_estimasi is not None
+            else (float(rit.truk.kapasitas) if rit.truk.kapasitas is not None else 30.0)
+        )
+        entri["ritase"] += 1
+        entri["volume_estimasi"] += round(ton)
+        entri["_truk_unik"].add(rit.truk_id)
+
+    for sesi_gps in sesi_gps_qs:
+        kode = sesi_gps.ekspeditur.kode
+        entri = per_kode.setdefault(
+            kode,
+            {
+                "armada_aktif": armada_per_kode.get(kode, 0),
+                "operasi": 0,
+                "sesi": 0,
+                "ritase": 0,
+                "volume_estimasi": 0,
+                "_truk_unik": set(),
+            },
+        )
+        entri["sesi"] += 1
+        entri["_truk_unik"].add(sesi_gps.truk_id)
+        if (
+            sesi_gps.pk not in sesi_gps_punya_rincian
+            and sesi_gps.mulai >= awal
+            and sesi_gps.ritase > 0
+            and not sesi_gps.daftar_ritase.exists()
+        ):
+            kapasitas = float(sesi_gps.truk.kapasitas) if sesi_gps.truk.kapasitas is not None else 30.0
+            entri["ritase"] += sesi_gps.ritase
+            entri["volume_estimasi"] += round(sesi_gps.ritase * kapasitas)
 
     for entri in per_kode.values():
         entri["operasi"] = len(entri.pop("_truk_unik"))
@@ -238,13 +306,22 @@ def tren_produksi_7_hari(dipilih, ekspeditur=None):
     )
     awal_dt = datetime.combine(awal_tgl, time.min, tzinfo=zona)
     akhir_dt = datetime.combine(dipilih + timedelta(days=1), time.min, tzinfo=zona)
-    sesi_qs = SesiShift.objects.filter(
-        simulasi=False, mulai__gte=awal_dt, mulai__lt=akhir_dt
+    sesi_qs = (
+        SesiShift.objects.filter(simulasi=False, mulai__gte=awal_dt, mulai__lt=akhir_dt)
+        .exclude(kode__startswith="gps_")
+        .select_related("truk")
+    )
+    ritase_gps_qs = RitasePerjalanan.objects.filter(
+        sesi__simulasi=False,
+        sesi__kode__startswith="gps_",
+        keluar_bongkar__gte=awal_dt,
+        keluar_bongkar__lt=akhir_dt,
     ).select_related("truk")
 
     if ekspeditur is not None:
         lap_qs = lap_qs.filter(ekspeditur=ekspeditur)
         sesi_qs = sesi_qs.filter(ekspeditur=ekspeditur)
+        ritase_gps_qs = ritase_gps_qs.filter(sesi__ekspeditur=ekspeditur)
 
     lap_per_tgl = {}
     for lap in lap_qs:
@@ -262,6 +339,19 @@ def tren_produksi_7_hari(dipilih, ekspeditur=None):
         kapasitas = float(sesi.truk.kapasitas) if sesi.truk.kapasitas is not None else 30.0
         entri["ritase"] += sesi.ritase
         entri["volume"] += round(sesi.ritase * kapasitas)
+
+    for rit in ritase_gps_qs:
+        tgl_lokal = localtime(rit.keluar_bongkar, zona).date()
+        if tgl_lokal < awal_tgl or tgl_lokal > dipilih:
+            continue
+        entri = gps_per_tgl.setdefault(tgl_lokal, {"volume": 0, "ritase": 0})
+        ton = (
+            float(rit.ton_estimasi)
+            if rit.ton_estimasi is not None
+            else (float(rit.truk.kapasitas) if rit.truk.kapasitas is not None else 30.0)
+        )
+        entri["ritase"] += 1
+        entri["volume"] += round(ton)
 
     hari = []
     for tgl in daftar_tanggal:

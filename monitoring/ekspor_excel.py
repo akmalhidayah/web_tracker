@@ -5,6 +5,7 @@ import re
 from xml.sax.saxutils import escape
 import zipfile
 
+from django.db.models import Q
 from django.http import HttpResponse
 from django.utils import timezone
 from django.utils.timezone import localtime
@@ -66,10 +67,17 @@ def analitik_cycle_time(tanggal, kode_ekspeditur=None, cari=""):
 
     qs = (
         RitasePerjalanan.objects.filter(
+            Q(
+                sesi__selesai__isnull=False,
+                sesi__mulai__gte=awal,
+                sesi__mulai__lt=akhir,
+            )
+            | Q(
+                sesi__kode__startswith="gps_",
+                keluar_bongkar__gte=awal,
+                keluar_bongkar__lt=akhir,
+            ),
             sesi__simulasi=False,
-            sesi__mulai__gte=awal,
-            sesi__mulai__lt=akhir,
-            sesi__selesai__isnull=False,
         )
         .select_related("sesi__pengemudi", "sesi__ekspeditur", "truk")
         .order_by("sesi__mulai", "sesi__pk", "urutan")
@@ -82,8 +90,9 @@ def analitik_cycle_time(tanggal, kode_ekspeditur=None, cari=""):
     per_vendor = {}
 
     for item in qs:
-        sopir = item.sesi.pengemudi.nama
         nomor = item.truk.nomor
+        sopir_obj = getattr(item.sesi, "pengemudi", None) if getattr(item.sesi, "pengemudi_id", None) else None
+        sopir = (getattr(sopir_obj, "nama", None) or "").strip() or f"Unit GPS · {nomor}"
         if kata and kata not in sopir.casefold() and kata not in nomor.casefold():
             continue
 

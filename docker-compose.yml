@@ -24,8 +24,10 @@ services:
       POSTGRES_HOST: db
       POSTGRES_PORT: "5432"
       DJANGO_NUM_PROXIES: "1"
+      GPS_SYNC_INTERVAL_SECONDS: ${GPS_SYNC_INTERVAL_SECONDS:-25}
     volumes:
       - staticfiles:/app/staticfiles
+      - ./berkas_aplikasi:/app/berkas_aplikasi:ro
     depends_on:
       db:
         condition: service_healthy
@@ -41,6 +43,20 @@ services:
       timeout: 5s
       retries: 5
       start_period: 20s
+
+  gps_worker:
+    build: .
+    restart: unless-stopped
+    entrypoint: ["python", "manage.py", "sinkron_gps_eksternal", "--loop"]
+    env_file:
+      - .env
+    environment:
+      POSTGRES_HOST: db
+      POSTGRES_PORT: "5432"
+      GPS_SYNC_INTERVAL_SECONDS: ${GPS_SYNC_INTERVAL_SECONDS:-25}
+    depends_on:
+      web:
+        condition: service_healthy
 
   caddy:
     image: caddy:2-alpine

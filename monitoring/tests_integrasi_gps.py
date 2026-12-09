@@ -1,7 +1,9 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
+from io import StringIO
 import json
 from unittest.mock import MagicMock, patch
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -16,14 +18,17 @@ from django.utils import timezone
 from .akun_sopir import VERSI_PERSETUJUAN_SOPIR, atur_pin, simpan_akun_dan_penugasan_sopir, simpan_penugasan
 from .data_contoh import AREA, RUTE
 from .akses_web_darurat import atur_status_web_darurat
+from .ekspor_excel import analitik_cycle_time
 from .enkripsi import AWALAN_TERENKRIPSI
 from .integrasi_gps import (
+    AKURASI_BAWAAN_GPS_PERANGKAT_M,
     KesalahanIntegrasiGps,
     proses_bacaan_gps_eksternal,
     tarik_data_gps_eksternal,
     urai_daftar_posisi_gps,
     validasi_url_gps_eksternal,
 )
+from .management.commands.sinkron_gps_eksternal import pengunci_siklus_sinkron_gps
 from .models import (
     AksesVendor,
     AreaOperasi,
@@ -32,9 +37,11 @@ from .models import (
     PersetujuanSopir,
     SesiShift,
     StatusTerakhirTruk,
+    TitikGps,
     Truk,
 )
-from .telemetri import mulai_shift_sopir
+from .riwayat_laporan import rekap_sistem_harian
+from .telemetri import data_monitoring_armada, mulai_shift_sopir, selesai_shift_sopir, simpan_paket_telemetri, tutup_sesi_kedaluwarsa
 
 
 class IntegrasiGpsEksternalTest(TestCase):
@@ -580,3 +587,293 @@ class IntegrasiGpsEksternalTest(TestCase):
             reverse("monitoring:detail_sesi_armada", args=[sesi_asing.kode]),
         ):
             self.assertEqual(self.client.get(url_terlarang).status_code, 404)
+
+    @patch("monitoring.integrasi_gps.requests.Session")
+    def test_easygo_open_api_post_token_zona_wib_ke_wita_filter_plat_dan_ritase_kontinu(self, mock_session_cls):
+        self.vendor.gps_api_url = "https://vtsapi.easygo-gps.co.id/api/do/v1/LastPosition"
+        self.vendor.gps_api_token = "EG-KALLA-TOKEN-2026"
+        self.vendor.gps_penyedia = "EasyGo"
+        self.vendor.save()
+
+        # Tambahkan truk Kalla tanpa pengemudi tetap untuk menguji fallback bersih "Unit GPS · <nomor>"
+        truk_tanpa_sopir = Truk.objects.create(
+            nomor="KL-202",
+            ekspeditur=self.vendor,
+            plat="DD 8512 XY",
+            kapasitas=32,
+            aktif=True,
+        )
+        # Tambahkan truk milik ekspeditur lain (tidak boleh pernah tersentuh oleh sinkronisasi Kalla)
+        vendor_lain = Ekspeditur.objects.create(
+            kode="fajar_uji",
+            nama="PT Fajar Trans Uji",
+            nama_singkat="Fajar Uji",
+            sumber_gps=Ekspeditur.ModeGps.PERANGKAT,
+            aktif=True,
+        )
+        truk_vendor_lain = Truk.objects.create(
+            nomor="FJ-77",
+            ekspeditur=vendor_lain,
+            plat="DD 7777 FJ",
+            aktif=True,
+        )
+
+        # Waktu acuan: 10 Desember 2026 pukul 10:15:40 WITA (Asia/Makassar, UTC+8)
+        # Di server EasyGo (Jakarta, WIB UTC+7), jam yang sama dikirim naive sebagai "2026-12-10 09:15:30"
+        zona_wita = ZoneInfo("Asia/Makassar")
+        acuan_wita = datetime(2026, 12, 10, 10, 15, 40, tzinfo=zona_wita)
+
+        sesi_http = MagicMock()
+        mock_session_cls.return_value.__enter__.return_value = sesi_http
+        balasan_easygo = MagicMock(status_code=200)
+        balasan_easygo.json.return_value = {
+            "ResponseCode": 1,
+            "ResponseMsg": "Success",
+            "Data": [
+                {
+                    "NoPol": "DD8891XY",  # Tanpa spasi, harus cocok dengan "DD 8891 XY" (KL-101)
+                    "IMEI": "358761090112233",
+                    "Lat": -4.7860,
+                    "Lon": 119.6500,
+                    "Speed": 0,
+                    "Direction": 185,
+                    "Acc": 1,  # Status kontak mesin ON (bukan 1 meter akurasi GPS!)
+                    "GpsTime": "2026-12-10 09:15:00",  # WIB (09:15 WIB == 10:15 WITA)
+                },
+                {
+                    "NoPol": "dd-8512-xy",  # Huruf kecil + tanda hubung, cocok dengan "DD 8512 XY" (KL-202)
+                    "Lat": -4.7950,
+                    "Lng": 119.5900,
+                    "Speed": "36",  # 36 km/jam == 10.0 m/s -> tampil 36.0 km/j di peta live
+                    "Direction": 240,
+                    "Acc": 0,  # Kontak mesin OFF namun kecepatan > 0 tetap valid & tidak error float
+                    "GpsTime": "2026-12-10 09:15:30",
+                },
+                {
+                    "NoPol": "B 9123 KLA",  # Unit Kalla proyek luar Tonasa (tidak ada di Data Master) -> abaikan aman
+                    "Lat": -6.2000,
+                    "Lon": 106.8166,
+                    "Speed": 45,
+                    "Acc": 1,
+                    "GpsTime": "2026-12-10 09:15:20",
+                },
+                {
+                    "NoPol": "DD7777FJ",  # Plat milik Vendor Lain -> isolasi ketat, wajib diabaikan
+                    "Lat": -4.7900,
+                    "Lon": 119.6100,
+                    "Speed": 30,
+                    "Acc": 1,
+                    "GpsTime": "2026-12-10 09:15:25",
+                },
+            ],
+        }
+        sesi_http.post.return_value = balasan_easygo
+
+        with patch("monitoring.integrasi_gps.timezone.now", return_value=acuan_wita):
+            daftar_bacaan = tarik_data_gps_eksternal(self.vendor)
+        self.assertEqual(len(daftar_bacaan), 4)
+
+        # Pastikan klien HTTP EasyGo memanggil POST dengan body JSON {} dan header Token murni
+        sesi_http.post.assert_called_once()
+        _, kwargs_post = sesi_http.post.call_args
+        self.assertEqual(kwargs_post["json"], {})
+        self.assertEqual(kwargs_post["headers"]["Token"], "EG-KALLA-TOKEN-2026")
+        self.assertNotIn("Authorization", kwargs_post["headers"])
+
+        # Cek hasil konversi WIB -> WITA dan pemisahan Acc kontak mesin vs akurasi GPS 10.0m
+        b_kl101 = daftar_bacaan[0]
+        self.assertTrue(b_kl101.acc_nyala)
+        self.assertEqual(b_kl101.akurasi_meter, AKURASI_BAWAAN_GPS_PERANGKAT_M)
+        self.assertEqual(
+            b_kl101.waktu_gps.astimezone(zona_wita),
+            datetime(2026, 12, 10, 10, 15, 0, tzinfo=zona_wita),
+        )
+        b_kl202 = daftar_bacaan[1]
+        self.assertFalse(b_kl202.acc_nyala)
+        self.assertEqual(b_kl202.akurasi_meter, 10.0)
+        self.assertAlmostEqual(b_kl202.kecepatan_mps, 10.0, places=3)
+
+        ringkasan_awal = proses_bacaan_gps_eksternal(self.vendor, daftar_bacaan, sekarang=acuan_wita)
+        self.assertEqual(ringkasan_awal["terbaca_api"], 4)
+        self.assertEqual(ringkasan_awal["unit_cocok"], 2)  # Hanya KL-101 dan KL-202 milik Kalla
+        self.assertEqual(ringkasan_awal["titik_disimpan"], 2)
+        self.assertFalse(SesiShift.objects.filter(truk=truk_vendor_lain).exists())
+
+        # Pastikan titik tersimpan dengan akurasi 10.0m (bukan 1m/0m dari Acc!) dan sedang_dicas merekam status Acc
+        titik_kl101 = TitikGps.objects.get(sesi__truk=self.truk, seq=0)
+        self.assertEqual(titik_kl101.akurasi, 10.0)
+        self.assertTrue(titik_kl101.sedang_dicas)
+
+        # Pastikan peta Live Monitoring menampilkan kecepatan 36.0 km/jam dan fallback sopir "Unit GPS · KL-202"
+        peta_live = data_monitoring_armada(self.vendor, sertakan_geometri=False)
+        info_kl202 = next(u for u in peta_live["truk"] if u["nomor"] == "KL-202")
+        self.assertEqual(info_kl202["kecepatanKmh"], 36.0)
+        self.assertEqual(info_kl202["pengemudi"], "Unit GPS · KL-202")
+        self.assertEqual(info_kl202["sumberGps"], "perangkat")
+
+        # Simulasikan perjalanan kontinu KL-101 melintasi batas > 16 jam & lewat tengah malam TANPA potong shift:
+        # 1) Genapkan durasi muat >= 10 detik di Area Muat pada 09:15:15 WIB (10:15:15 WITA)
+        # 2) Perjalanan panjang hingga keesokan hari (> 17 jam kemudian, melewati 00:00 WITA!) masih dalam sesi yang SAMA
+        # 3) Masuk & bongkar >= 10 detik di Dermaga Biringkassi -> ritase bertambah +1 tanpa terputus!
+        sesi_awal_kode = SesiShift.objects.get(truk=self.truk, selesai__isnull=True).kode
+        langkah_lanjut = [
+            ("2026-12-10 09:15:15", -4.7860, 119.6500, 0, 1, datetime(2026, 12, 10, 10, 15, 20, tzinfo=zona_wita)),
+            ("2026-12-10 22:55:00", -4.7960, 119.5950, 36, 1, datetime(2026, 12, 10, 23, 55, 5, tzinfo=zona_wita)),
+            ("2026-12-11 01:45:00", -4.8030, 119.5550, 38, 1, datetime(2026, 12, 11, 2, 45, 5, tzinfo=zona_wita)),
+            ("2026-12-11 02:30:00", -4.8100, 119.5200, 0, 1, datetime(2026, 12, 11, 3, 30, 5, tzinfo=zona_wita)),
+            ("2026-12-11 02:30:12", -4.8100, 119.5200, 0, 1, datetime(2026, 12, 11, 3, 30, 15, tzinfo=zona_wita)),
+        ]
+        for gps_time_wib, lat, lon, spd_kmj, acc_val, waktu_server in langkah_lanjut:
+            tutup_sesi_kedaluwarsa(waktu_server)
+            bacaan_langkah = urai_daftar_posisi_gps(
+                {
+                    "ResponseCode": 1,
+                    "Data": [
+                        {
+                            "NoPol": "DD8891XY",
+                            "Lat": lat,
+                            "Lon": lon,
+                            "Speed": spd_kmj,
+                            "Direction": 250,
+                            "Acc": acc_val,
+                            "GpsTime": gps_time_wib,
+                        }
+                    ],
+                },
+                sekarang=waktu_server,
+            )
+            proses_bacaan_gps_eksternal(self.vendor, bacaan_langkah, sekarang=waktu_server)
+
+        sesi_akhir = SesiShift.objects.get(truk=self.truk, selesai__isnull=True)
+        self.assertEqual(sesi_akhir.kode, sesi_awal_kode)
+        self.assertIsNone(sesi_akhir.selesai)
+        self.assertEqual(sesi_akhir.ritase, 1)
+
+        # Pastikan rekap harian & analitik Cycle Time Excel pada tanggal selesai bongkar (11 Des 2026 WITA) mencatat 1 ritase sah
+        tgl_11 = datetime(2026, 12, 11, tzinfo=zona_wita).date()
+        rekap_11 = rekap_sistem_harian(tgl_11, self.vendor)
+        self.assertEqual(rekap_11["per_kode"][self.vendor.kode]["ritase"], 1)
+        analitik_11 = analitik_cycle_time(tgl_11, self.vendor.kode)
+        self.assertEqual(analitik_11["jumlah_ritase"], 1)
+        self.assertEqual(analitik_11["rincian"][0]["nomor"], "KL-101")
+        self.assertEqual(analitik_11["rincian"][0]["pengemudi"], "Hendra Wijaya")
+
+    @patch("monitoring.integrasi_gps.requests.Session")
+    def test_fallback_get_ke_post_dan_penolakan_token_salah_easygo(self, mock_session_cls):
+        # 1. Domain kustom non-EasyGo yang menolak GET dengan 405 harus otomatis fallback ke POST JSON {}
+        self.vendor.gps_penyedia = "Vendor Kustom"
+        self.vendor.gps_api_url = "https://telematics.vendor-armada.co.id/v2/fleet"
+        self.vendor.save()
+
+        sesi_http = MagicMock()
+        mock_session_cls.return_value.__enter__.return_value = sesi_http
+        sesi_http.get.return_value = MagicMock(status_code=405)
+        resp_post_ok = MagicMock(status_code=200)
+        resp_post_ok.json.return_value = {
+            "Result": [
+                {
+                    "VehicleNo": "DD 8891 XY",
+                    "Lat": -4.7860,
+                    "Lon": 119.6500,
+                    "Speed": 18,
+                    "Direction": 90,
+                    "Acc": True,
+                }
+            ]
+        }
+        sesi_http.post.return_value = resp_post_ok
+
+        hasil = tarik_data_gps_eksternal(self.vendor)
+        self.assertEqual(len(hasil), 1)
+        sesi_http.get.assert_called_once()
+        sesi_http.post.assert_called_once()
+
+        # 2. EasyGo mengembalikan HTTP 200 tetapi ResponseCode=0 & Data=null (Invalid Token) -> wajib raise KesalahanIntegrasiGps
+        self.vendor.gps_api_url = "https://vtsapi.easygo-gps.co.id/api/do/v1/LastPosition"
+        self.vendor.save()
+        sesi_http.reset_mock()
+        resp_token_salah = MagicMock(status_code=200)
+        resp_token_salah.json.return_value = {
+            "ResponseCode": 0,
+            "ResponseMsg": "Invalid Token!",
+            "Data": None,
+        }
+        sesi_http.post.return_value = resp_token_salah
+        with self.assertRaises(KesalahanIntegrasiGps):
+            tarik_data_gps_eksternal(self.vendor)
+
+    def test_anti_double_counting_dua_arah_hybrid_dan_pengunci_worker(self):
+        # Siapkan sopir dengan akun aplikasi HP pada truk yang sama
+        atur_pin(self.sopir, "+6281277776666", "123456")
+        simpan_penugasan(self.sopir, {self.truk.pk})
+        self.sopir.refresh_from_db()
+        PersetujuanSopir.objects.create(akun=self.sopir.akun_sopir, versi=VERSI_PERSETUJUAN_SOPIR)
+
+        # Arah 1: Saat truk beralih ke mode Aplikasi dan sopir sedang aktif menjalankan shift HP (shf_*),
+        # lalu tiba-tiba masuk bacaan GPS eksternal (misal webhook/sinkron), GPS eksternal TIDAK BOLEH menimpa sesi HP.
+        self.vendor.sumber_gps = Ekspeditur.ModeGps.APLIKASI
+        self.vendor.gps_api_aktif = False
+        self.vendor.save()
+
+        sesi_hp, galat_hp, kode_hp = mulai_shift_sopir(
+            self.sopir.akun_sopir,
+            truk_id=self.truk.pk,
+            instalasi=uuid4(),
+        )
+        self.assertEqual(kode_hp, 201)
+        self.assertTrue(sesi_hp.kode.startswith("shf_"))
+
+        # Walaupun truk kemudian diset ke perangkat sementara sesi HP masih berjalan, GPS eksternal wajib menunggu sesi HP selesai
+        self.truk.sumber_gps = Truk.SumberGps.PERANGKAT
+        self.truk.save(update_fields=["sumber_gps"])
+        sekarang = timezone.now()
+        bacaan_ext = urai_daftar_posisi_gps(
+            [{"NoPol": "DD8891XY", "Lat": -4.786, "Lon": 119.650, "Speed": 20, "Acc": 1}],
+            sekarang=sekarang,
+        )
+        ringkasan = proses_bacaan_gps_eksternal(self.vendor, bacaan_ext, sekarang=sekarang)
+        self.assertEqual(ringkasan["titik_disimpan"], 0)
+        self.assertEqual(ringkasan["sesi_baru"], 0)
+        self.assertEqual(TitikGps.objects.filter(sesi=sesi_hp).count(), 0)
+
+        # Tutup sesi HP, lalu biarkan GPS eksternal membuka sesi otomatis (gps_*)
+        selesai_shift_sopir(self.sopir.akun_sopir, kode_sesi=sesi_hp.kode)
+        ringkasan_2 = proses_bacaan_gps_eksternal(self.vendor, bacaan_ext, sekarang=sekarang)
+        self.assertEqual(ringkasan_2["sesi_baru"], 1)
+        sesi_gps = SesiShift.objects.get(truk=self.truk, selesai__isnull=True)
+        self.assertTrue(sesi_gps.kode.startswith("gps_"))
+
+        # Arah 2: Selama sesi gps_* masih aktif (meskipun gps_api_aktif dimatikan), aplikasi HP sopir yang sama
+        # tetap ditolak membuka shift ganda, menyuntikkan titik, ataupun menutup sesi gps_*.
+        self.truk.sumber_gps = Truk.SumberGps.APLIKASI
+        self.truk.save(update_fields=["sumber_gps"])
+
+        sesi_tolak, _, status_mulai = mulai_shift_sopir(
+            self.sopir.akun_sopir,
+            truk_id=self.truk.pk,
+            instalasi=uuid4(),
+        )
+        self.assertIsNone(sesi_tolak)
+        self.assertEqual(status_mulai, 409)
+
+        _, _, status_titik = simpan_paket_telemetri(
+            self.sopir.akun_sopir,
+            kode_sesi=sesi_gps.kode,
+            truk_id=self.truk.pk,
+            titik=[{"seq": 99, "t": sekarang, "lat": -4.79, "lon": 119.61, "acc": 8.0}],
+        )
+        self.assertEqual(status_titik, 409)
+
+        _, _, status_stop = selesai_shift_sopir(self.sopir.akun_sopir, kode_sesi=sesi_gps.kode)
+        self.assertEqual(status_stop, 409)
+
+        # Uji pengunci anti-tumpang-tindih & loop worker sinkron_gps_eksternal
+        with pengunci_siklus_sinkron_gps() as kunci_pertama:
+            self.assertTrue(kunci_pertama)
+            with pengunci_siklus_sinkron_gps() as kunci_tumpang_tindih:
+                self.assertFalse(kunci_tumpang_tindih)
+
+        out = StringIO()
+        call_command("sinkron_gps_eksternal", "--loop", "--interval", "25", "--maks-siklus", "1", stdout=out)
+        self.assertIn("interval 25 detik", out.getvalue())
+        self.assertIn("berhenti dengan aman", out.getvalue())
