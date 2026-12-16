@@ -2,7 +2,7 @@
 {% ekspeditur_akun user as ekspeditur_vendor %}
 {% menu_master ekspeditur_vendor as master_links %}
 <aside class="sidebar" id="sidebar-utama">
-  <a class="brand" href="{% url 'monitoring:monitoring' %}" title="{% if ekspeditur_vendor %}Dashboard Vendor{% else %}Dashboard Admin{% endif %}">
+  <a class="brand" href="{% url 'monitoring:dashboard' %}" title="{% if ekspeditur_vendor %}Dashboard Vendor{% else %}Dashboard Admin{% endif %}">
     <img src="{% aset_versi 'monitoring/tracker-icon.png' %}" width="42" height="42" alt="">
     <span class="brand-text">
       {% if ekspeditur_vendor %}
@@ -14,6 +14,10 @@
   </a>
   <nav aria-label="Menu utama">
     <span class="nav-label">Operasional</span>
+    <a class="nav-item" href="{% url 'monitoring:dashboard' %}" title="Dashboard"{% if menu == 'dashboard' %} aria-current="page"{% endif %}>
+      <span class="nav-icon">{% include 'monitoring/partials/ikon.html' with ikon='dashboard' only %}</span>
+      <span class="nav-text">Dashboard</span>
+    </a>
     <a class="nav-item" href="{% url 'monitoring:monitoring' %}" title="Monitoring"{% if menu == 'monitoring' %} aria-current="page"{% endif %}>
       <span class="nav-icon">{% include 'monitoring/partials/ikon.html' with ikon='monitoring' only %}</span>
       <span class="nav-text">Monitoring</span>

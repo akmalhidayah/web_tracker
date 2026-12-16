@@ -24,6 +24,7 @@ from .akun import ekspeditur_akun
 from .akun_sopir import simpan_akun_dan_penugasan_sopir
 from .akses_web_darurat import atur_status_web_darurat, url_akses_web_darurat
 from .cuaca import ambil_cuaca_koridor_tonasa
+from .dashboard_operasional import STATUS_AKTIVITAS, STATUS_UNIT, data_dashboard_operasional
 from .google_auth import google_web_tersedia
 
 from .forms import BuatLaporanForm, IntegrasiGpsForm, PengemudiVendorForm, ProfilForm, TrukVendorForm
@@ -494,6 +495,120 @@ class GantiSandi(SuccessMessageMixin, PasswordChangeView):
     success_message = "Kata sandi berhasil diperbarui."
 
 
+def _konteks_dashboard_operasional(request):
+    cakupan = _cakupan_dashboard(request.user)
+    sekarang = timezone.now()
+    hari_ini = timezone.localdate(sekarang)
+    tanggal = tanggal_laporan(request.GET.get("tanggal", ""), hari_ini)
+    if tanggal.year < 1970:
+        tanggal = hari_ini
+
+    opsi = []
+    if cakupan is None:
+        opsi = list(Ekspeditur.objects.order_by("nama_singkat", "pk").only("kode", "nama_singkat"))
+        kode = request.GET.get("ekspeditur")
+        pilihan = next((item for item in opsi if item.kode == kode), None)
+    else:
+        pilihan = cakupan
+
+    status = request.GET.get("status", "")
+    if status not in STATUS_UNIT:
+        status = ""
+    data = data_dashboard_operasional(tanggal, sekarang, pilihan)
+    parameter = {"tanggal": tanggal.isoformat()}
+    if cakupan is None and pilihan is not None:
+        parameter["ekspeditur"] = pilihan.kode
+
+    untuk_unit = [baris for baris in data["unit"] if not status or baris["status"] == status]
+    return {
+        "menu": "dashboard", "ekspeditur": cakupan, "pilihan": pilihan,
+        "opsi": opsi, "tanggal": tanggal, "data": data, "status": status,
+        "parameter": parameter, "untuk_unit": untuk_unit,
+    }
+
+
+@never_cache
+@login_required
+@require_http_methods(["GET", "HEAD"])
+def dashboard_operasional(request):
+    konteks = _konteks_dashboard_operasional(request)
+    data = konteks["data"]
+    parameter = konteks["parameter"]
+    for baris in data["aktivitas"]:
+        baris["url"] = reverse("monitoring:dashboard", query={**parameter, "status": baris["kode"]})
+    for baris in data["vendor"]:
+        baris["url"] = reverse("monitoring:laporan_armada", query={
+            "tanggal": parameter["tanggal"], "ekspeditur": baris["kode"],
+        })
+
+    status = konteks["status"]
+    kueri_tabel = {**parameter, "status": status} if status else parameter
+    halaman = Paginator(konteks["untuk_unit"], 20).get_page(request.GET.get("halaman"))
+    for arah, ada, nomor in (
+        ("url_sebelum", halaman.has_previous(), halaman.previous_page_number),
+        ("url_berikut", halaman.has_next(), halaman.next_page_number),
+    ):
+        konteks[arah] = reverse("monitoring:dashboard", query={
+            **kueri_tabel, "halaman": nomor(),
+        }) if ada else ""
+    konteks.update(
+        halaman=halaman, label_status=STATUS_UNIT.get(status, ""),
+        url_semua=reverse("monitoring:dashboard", query=parameter),
+        url_ekspor=reverse("monitoring:ekspor_dashboard", query=kueri_tabel),
+        url_laporan=reverse("monitoring:laporan_armada", query=parameter),
+        url_selesai=reverse("monitoring:dashboard", query={**parameter, "status": "selesai"}),
+    )
+    return render(request, "monitoring/dashboard_operasional.html", konteks)
+
+
+@never_cache
+@login_required
+@require_http_methods(["GET", "HEAD"])
+def ekspor_dashboard_operasional(request):
+    konteks = _konteks_dashboard_operasional(request)
+    data = konteks["data"]
+    tanggal = konteks["tanggal"]
+    status = konteks["status"]
+    acuan = "24.00" if data["historis"] else timezone.localtime(data["acuan"]).strftime("%H.%M")
+    lingkup = konteks["pilihan"].nama_singkat if konteks["pilihan"] else "Semua ekspeditur"
+    subjudul = f"{tanggal.isoformat()} · {lingkup} · Acuan {acuan} WITA"
+    isi = bangun_berkas_xlsx([
+        {
+            "nama": "Status Armada", "judul": "Status dan Durasi Armada", "subjudul": subjudul,
+            "header": ["Status", "Jumlah unit pada acuan", "Durasi (menit)"],
+            "baris": [
+                [item["label"], item["jumlah"], round(item["detik"] / 60, 2)]
+                for item in data["aktivitas"]
+            ] + [["Sesi selesai", data["selesai"], None]],
+        },
+        {
+            "nama": "Aktivitas Unit", "judul": "Aktivitas per Nomor Lambung",
+            "subjudul": f"{subjudul} · {STATUS_UNIT[status]}" if status else subjudul,
+            "header": ["Nomor lambung", "Ekspeditur", "Pengemudi", "Sumber GPS", "Status pada acuan",
+                       "GPS terakhir (WITA)", "Ritase", *[f"{label} (menit)" for label in STATUS_AKTIVITAS.values()]],
+            "baris": [
+                [item["nomor"], item["ekspeditur"], item["pengemudi"], item["sumber"],
+                 item["status_label"],
+                 timezone.localtime(item["waktu_gps"]).strftime("%d/%m/%Y %H:%M:%S") if item["waktu_gps"] else None,
+                 item["ritase"], *[round(item["durasi"][kode] / 60, 2) for kode in STATUS_AKTIVITAS]]
+                for item in konteks["untuk_unit"]
+            ],
+        },
+        {
+            "nama": "Ritase", "judul": "Ritase dan Tonase", "subjudul": subjudul,
+            "header": ["Ekspeditur", "Unit", "Sesi aktif", "Ritase tercatat", "Estimasi tonase (ton)",
+                       "Rata-rata siklus lengkap (menit)"],
+            "baris": [
+                [item["nama"], item["unit"], item["aktif"], item["ritase"],
+                 float(item["tonase"]) if item["tonase"] is not None else None,
+                 round(item["detik_siklus"] / item["siklus"] / 60, 2) if item["siklus"] else None]
+                for item in data["vendor"]
+            ],
+        },
+    ])
+    return respons_unduh_excel(isi, f"Dashboard-Operasional-Tonasa-{tanggal.isoformat()}.xlsx")
+
+
 def _payload_monitoring(ekspeditur):
     peta = data_monitoring_armada(ekspeditur)
     peta["urlArmada"] = reverse("monitoring:monitoring_armada")
@@ -509,6 +624,8 @@ def _payload_monitoring(ekspeditur):
 def monitoring(request):
     ekspeditur = _cakupan_dashboard(request.user)
     peta = _payload_monitoring(ekspeditur)
+    nomor = request.GET.get("unit", "")
+    peta["nomorDipilih"] = next((unit["nomor"] for unit in peta["truk"] if unit["nomor"] == nomor), None)
     return render(
         request,
         "monitoring/monitoring.html",

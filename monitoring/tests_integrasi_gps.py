@@ -144,6 +144,7 @@ class IntegrasiGpsEksternalTest(TestCase):
         self.assertIn("DD8891XY", hasil_rest[0].pengenal)
         self.assertAlmostEqual(hasil_rest[0].kecepatan_mps, 10.0, places=1)
         self.assertTrue(hasil_rest[0].acc_nyala)
+        self.assertIs(hasil_rest[0].kontak_mesin, True)
 
         payload_vms = {
             "result": 0,
@@ -201,6 +202,8 @@ class IntegrasiGpsEksternalTest(TestCase):
         self.assertTrue(sesi.kode.startswith("gps_"))
         self.assertEqual(sesi.pengemudi, self.sopir)
         self.assertEqual(sesi.ritase, 1)
+        self.assertTrue(sesi.titik_gps.exists())
+        self.assertFalse(sesi.titik_gps.exclude(kontak_mesin=True).exists())
 
         st = StatusTerakhirTruk.objects.get(truk=self.truk)
         self.assertEqual(st.ritase_sesi, 1)
@@ -911,3 +914,4 @@ class IntegrasiGpsEksternalTest(TestCase):
         self.assertEqual(r.json()["titik_disimpan"], 1)
         st = StatusTerakhirTruk.objects.get(truk=self.truk)
         self.assertAlmostEqual(st.kecepatan, 10.0, places=2)
+        self.assertIsNone(TitikGps.objects.get(sesi=st.sesi).kontak_mesin)

@@ -120,6 +120,7 @@ class BacaanUnitGps:
     waktu_gps: datetime
     acc_nyala: bool | None
     akurasi_meter: float = AKURASI_BAWAAN_GPS_PERANGKAT_M
+    kontak_mesin: bool | None = None
 
 
 def normalisasi_kunci_unit(teks: str | None) -> str:
@@ -324,12 +325,13 @@ def _normalisasi_item_traccar_client(item: dict) -> list[dict]:
     if not daftar_loc:
         # Periksa atribut bersarang Traccar Server (`attributes.ignition` / `attributes.motion`)
         atribut = item.get("attributes")
-        if isinstance(atribut, dict) and "acc" not in item and "ignition" not in item:
+        if isinstance(atribut, dict) and _parse_acc(item) is None:
             salinan = dict(item)
             if "ignition" in atribut:
                 salinan["ignition"] = atribut["ignition"]
             elif atribut.get("motion") is True:
                 salinan["ignition"] = True
+                salinan["_kontak_diperkirakan"] = True
             return [salinan]
         return [item]
 
@@ -346,7 +348,12 @@ def _normalisasi_item_traccar_client(item: dict) -> list[dict]:
         bergerak = loc.get("is_moving")
         baterai_info = loc.get("battery") if isinstance(loc.get("battery"), dict) else {}
         dicas = baterai_info.get("is_charging")
-        status_kontak = True if (bergerak is True or dicas is True or spd_kmj > 0.5) else None
+        kontak_terukur = _parse_acc(loc)
+        if kontak_terukur is None and coords is not loc:
+            kontak_terukur = _parse_acc(coords)
+        status_kontak = kontak_terukur
+        if status_kontak is None and (bergerak is True or dicas is True or spd_kmj > 0.5):
+            status_kontak = True
 
         datar = {
             "device_id": id_perangkat or loc.get("device_id") or loc.get("id"),
@@ -360,6 +367,8 @@ def _normalisasi_item_traccar_client(item: dict) -> list[dict]:
             datar["accuracy"] = acc_m
         if status_kontak is not None:
             datar["ignition"] = status_kontak
+            if kontak_terukur is None:
+                datar["_kontak_diperkirakan"] = True
         hasil_norm.append(datar)
     return hasil_norm or [item]
 
@@ -533,6 +542,7 @@ def urai_daftar_posisi_gps(payload: object, sekarang: datetime | None = None) ->
                 waktu_gps=waktu_gps,
                 acc_nyala=acc,
                 akurasi_meter=akurasi_m,
+                kontak_mesin=None if item.get("_kontak_diperkirakan") else acc,
             )
         )
     return hasil
@@ -995,6 +1005,7 @@ def proses_bacaan_gps_eksternal(
                             "brg": bacaan.arah,
                             "bat": None,
                             "chg": bacaan.acc_nyala,
+                            "kontak_mesin": bacaan.kontak_mesin,
                         }
                     ],
                 )

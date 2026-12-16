@@ -1,0 +1,251 @@
+{% extends 'monitoring/base.html' %}
+{% load aset %}
+
+{% block judul %}Dashboard Operasional | Tracker Tonasa{% endblock %}
+{% block kelas_konten %}operation-overview{% endblock %}
+{% block aset %}
+  <link rel="stylesheet" href="{% aset_versi 'monitoring/dashboard-operasional.css' %}">
+{% endblock %}
+{% block pengantar %}{% endblock %}
+
+{% block konten %}
+  <header class="operation-heading">
+    <div>
+      <h1>Dashboard Operasional</h1>
+      <p>{{ tanggal|date:'l, j F Y' }} <span aria-hidden="true">·</span>
+        {% if data.historis %}Ringkasan akhir hari WITA{% else %}Diperbarui {{ data.acuan|date:'H.i' }} WITA{% endif %}
+      </p>
+    </div>
+    <a class="button operation-map-link" href="{% url 'monitoring:monitoring' %}">
+      {% include 'monitoring/partials/ikon.html' with ikon='monitoring' only %}
+      Monitoring live
+    </a>
+  </header>
+
+  <form class="panel operation-filter" method="get" action="{% url 'monitoring:dashboard' %}">
+    <div>
+      <label for="operation-tanggal">Tanggal WITA</label>
+      <input type="date" id="operation-tanggal" name="tanggal" min="1970-01-01"
+        max="{{ data.hari_ini|date:'Y-m-d' }}" value="{{ tanggal|date:'Y-m-d' }}" required>
+    </div>
+    {% if ekspeditur %}
+      <div>
+        <span class="operation-field-label">Ekspeditur</span>
+        <strong>{{ ekspeditur.nama_singkat }}</strong>
+      </div>
+    {% else %}
+      <div>
+        <label for="operation-vendor">Ekspeditur</label>
+        <select id="operation-vendor" name="ekspeditur">
+          <option value="">Semua ekspeditur</option>
+          {% for vendor in opsi %}
+            <option value="{{ vendor.kode }}"{% if vendor.kode == pilihan.kode %} selected{% endif %}>{{ vendor.nama_singkat }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    {% endif %}
+    <button class="button primary" type="submit">Terapkan</button>
+    <a class="button operation-download" href="{{ url_ekspor }}">
+      {% include 'monitoring/partials/ikon.html' with ikon='unduh' only %}
+      Unduh Excel
+    </a>
+  </form>
+
+  <section class="operation-kpis" aria-label="Ringkasan operasional">
+    <article class="panel operation-kpi">
+      <span class="operation-kpi-icon tone-jalan">{% include 'monitoring/partials/ikon.html' with ikon='truk' only %}</span>
+      <dl><dt>Sesi aktif</dt><dd>{{ data.aktif }} <small>unit</small></dd></dl>
+      <p>{{ data.jumlah_unit }} unit tercatat pada tanggal ini</p>
+    </article>
+    <article class="panel operation-kpi">
+      <span class="operation-kpi-icon tone-idle">{% include 'monitoring/partials/ikon.html' with ikon='rute' only %}</span>
+      <dl><dt>Ritase tercatat</dt><dd>{{ data.ritase }} <small>ritase</small></dd></dl>
+      <p>Dihitung pada waktu selesai bongkar</p>
+    </article>
+    <article class="panel operation-kpi">
+      <span class="operation-kpi-icon tone-parkir">{% include 'monitoring/partials/ikon.html' with ikon='laporan' only %}</span>
+      <dl><dt>Estimasi tonase</dt><dd>{% if data.tonase is not None %}{{ data.tonase|floatformat:"-2g" }} <small>ton</small>{% else %}—{% endif %}</dd></dl>
+      <p>{% if data.ritase_tanpa_ton %}{{ data.ritase_tanpa_ton }} ritase tanpa estimasi tonase{% else %}Berdasarkan estimasi kapasitas muatan{% endif %}</p>
+    </article>
+    <article class="panel operation-kpi">
+      <span class="operation-kpi-icon tone-terlambat">{% include 'monitoring/partials/ikon.html' with ikon='lonceng' only %}</span>
+      <dl><dt>Data terlambat</dt><dd>{{ data.terlambat }} <small>unit</small></dd></dl>
+      <p>Sesi aktif tanpa pembaruan GPS &gt; 10 menit</p>
+    </article>
+  </section>
+
+  <div class="operation-top-grid">
+    <section class="panel operation-card operation-production" aria-labelledby="operation-ritase">
+      <header class="operation-card-head">
+        <div>
+          <h2 id="operation-ritase">Ritase per jam</h2>
+          <p>Ritase selesai bongkar pada tanggal terpilih</p>
+        </div>
+        {% if data.ritase %}<span class="operation-tag">{{ data.ritase }} ritase</span>{% endif %}
+      </header>
+      {% if data.ritase %}
+        <div class="operation-chart">
+          <div class="operation-chart-axis" aria-hidden="true"><span>{{ data.puncak }}</span><span>0</span></div>
+          <ol class="operation-plot" aria-label="Jumlah ritase menurut jam WITA">
+            {% for jam in data.per_jam %}
+              <li title="{{ jam.jam }}.00–{{ jam.jam }}.59 WITA, {{ jam.nilai }} ritase">
+                <span class="visually-hidden">Jam {{ jam.jam }} WITA, {{ jam.nilai }} ritase</span>
+                <span class="operation-chart-bar{% if not jam.nilai %} is-zero{% endif %}" aria-hidden="true"
+                  style="--nilai: {{ jam.persen|floatformat:'3u' }}%">
+                  {% if jam.persen >= 20 %}<span>{{ jam.nilai }}</span>{% endif %}
+                </span>
+              </li>
+            {% endfor %}
+          </ol>
+          <div class="operation-chart-ticks" aria-hidden="true">
+            <span>00.00</span><span>04.00</span><span>08.00</span><span>12.00</span><span>16.00</span><span>20.00</span><span>24.00</span>
+          </div>
+        </div>
+      {% else %}
+        <p class="operation-empty operation-chart-empty">Belum ada ritase tercatat untuk tanggal ini.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel operation-card" aria-labelledby="operation-status">
+      <header class="operation-card-head">
+        <div>
+          <h2 id="operation-status">Status &amp; durasi armada</h2>
+          <p>{{ data.durasi }} kumulatif dari seluruh sesi</p>
+        </div>
+      </header>
+      {% if data.detik_durasi %}
+        <div class="operation-distribution" aria-hidden="true">
+          {% for item in data.aktivitas %}
+            {% if item.detik %}
+              <span class="tone-{{ item.kode }}" style="--bagian: {{ item.persen|floatformat:'5u' }}"></span>
+            {% endif %}
+          {% endfor %}
+        </div>
+      {% endif %}
+      <div class="operation-status-caption">
+        <span>Status</span><span>Unit saat acuan</span><span>Durasi</span>
+      </div>
+      <ul class="operation-status-list">
+        {% for item in data.aktivitas %}
+          <li><a class="tone-{{ item.kode }}" href="{{ item.url }}#aktivitas-armada"{% if item.kode == status %} aria-current="true"{% endif %}>
+            <span><i aria-hidden="true"></i>{{ item.label }}</span>
+            <strong>{{ item.jumlah }}</strong>
+            <span class="operation-duration">{{ item.durasi }}</span>
+          </a></li>
+        {% endfor %}
+        <li><a class="tone-selesai" href="{{ url_selesai }}#aktivitas-armada"{% if status == 'selesai' %} aria-current="true"{% endif %}>
+          <span><i aria-hidden="true"></i>Sesi selesai</span><strong>{{ data.selesai }}</strong><span>—</span>
+        </a></li>
+      </ul>
+    </section>
+  </div>
+
+  <div class="operation-lower-grid">
+    <section class="panel operation-card" aria-labelledby="operation-vendor-heading">
+      <header class="operation-card-head">
+        <div><h2 id="operation-vendor-heading">Kinerja ekspeditur</h2><p>Realisasi per ekspeditur pada tanggal terpilih</p></div>
+        <a class="operation-text-link" href="{{ url_laporan }}">Laporan Armada</a>
+      </header>
+      {% if data.vendor %}
+        <div class="operation-table-wrap" tabindex="0" role="region" aria-label="Tabel kinerja ekspeditur">
+          <table class="operation-table">
+            <thead><tr><th scope="col">Ekspeditur</th><th scope="col">Unit tercatat</th><th scope="col">Sesi aktif</th><th scope="col">Ritase</th>
+              <th scope="col">Estimasi ton</th><th scope="col">Rata-rata siklus lengkap</th></tr></thead>
+            <tbody>
+              {% for vendor in data.vendor %}
+                <tr>
+                  <th scope="row"><a class="operation-vendor-name" href="{{ vendor.url }}"><i style="--vendor-color: {{ vendor.warna }}" aria-hidden="true"></i>{{ vendor.nama }}</a></th>
+                  <td>{{ vendor.unit }}</td><td>{{ vendor.aktif }}</td><td><strong>{{ vendor.ritase }}</strong></td>
+                  <td>{% if vendor.tonase is not None %}{{ vendor.tonase|floatformat:"-2g" }}{% else %}—{% endif %}</td>
+                  <td>{{ vendor.rata_siklus }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="operation-empty">Belum ada kegiatan ekspeditur pada tanggal ini.</p>
+      {% endif %}
+    </section>
+
+    <section class="panel operation-card" aria-labelledby="operation-perhatian">
+      <header class="operation-card-head">
+        <div><h2 id="operation-perhatian">Perlu perhatian</h2><p>GPS terlambat, kualitas GPS, dan kendala sesi aktif</p></div>
+        {% if data.jumlah_perhatian %}<span class="operation-tag">{{ data.jumlah_perhatian }} unit</span>{% endif %}
+      </header>
+      {% if data.perhatian %}
+        <ul class="operation-alerts">
+          {% for item in data.perhatian %}
+            <li>
+              <a href="{{ item.url }}">
+                <span class="operation-alert-icon {% if item.status == 'terlambat' %}tone-terlambat{% else %}tone-idle{% endif %}">
+                  {% include 'monitoring/partials/ikon.html' with ikon='info' only %}
+                </span>
+                <span>
+                  <strong>{{ item.nomor }} <small>{{ item.ekspeditur }}</small></strong>
+                  {% if item.status == 'terlambat' or item.status == 'gps_meragukan' %}
+                    <span>{{ item.status_label }}{% if item.usia_gps %} · {{ item.usia_gps }} lalu{% else %} · Belum ada posisi{% endif %}</span>
+                  {% endif %}
+                  {% if item.kendala %}<span>{{ item.kendala }} · {{ item.waktu_kendala|date:'H.i' }} WITA</span>{% endif %}
+                </span>
+                {% include 'monitoring/partials/ikon.html' with ikon='chevron_kanan' only %}
+              </a>
+            </li>
+          {% endfor %}
+        </ul>
+        {% if data.jumlah_perhatian > data.perhatian|length %}
+          <a class="operation-text-link" href="#aktivitas-armada">Lihat seluruh aktivitas armada</a>
+        {% endif %}
+      {% else %}
+        <p class="operation-empty">Belum ada unit yang memerlukan perhatian pada waktu acuan.</p>
+      {% endif %}
+    </section>
+  </div>
+
+  <section class="panel operation-card operation-unit-card" id="aktivitas-armada" aria-labelledby="operation-unit">
+    <header class="operation-card-head">
+      <div>
+        <h2 id="operation-unit">Aktivitas per armada</h2>
+        <p>Durasi selama sesi pada tanggal terpilih. Pilih status di atas untuk menyaring tabel.</p>
+      </div>
+      {% if status %}<a class="button operation-reset" href="{{ url_semua }}#aktivitas-armada">{{ label_status }} <span aria-hidden="true">×</span><span class="visually-hidden">, hapus filter status</span></a>{% endif %}
+    </header>
+    {% if halaman.object_list %}
+      <div class="operation-table-wrap" tabindex="0" role="region" aria-label="Tabel durasi per nomor lambung">
+        <table class="operation-table operation-unit-table">
+          <thead><tr><th scope="col">Nomor lambung</th><th scope="col">Status saat acuan</th><th scope="col">Ritase</th>
+            <th scope="col">Jalan</th><th scope="col">Idle</th><th scope="col">Parkir</th><th scope="col">Diam</th>
+            <th scope="col">Terlambat</th><th scope="col">Belum ada posisi</th><th scope="col">GPS meragukan</th></tr></thead>
+          <tbody>
+            {% for unit in halaman %}
+              <tr>
+                <th scope="row">
+                  <a class="operation-unit-name" href="{{ unit.url }}">{{ unit.nomor }}</a>
+                  <small>{{ unit.ekspeditur }}{% if unit.pengemudi %} · {{ unit.pengemudi }}{% endif %}</small>
+                </th>
+                <td><span class="operation-state tone-{{ unit.status }}">{{ unit.status_label }}</span>
+                  {% if unit.waktu_gps %}<small>GPS {{ unit.waktu_gps|date:'j M, H.i' }} WITA</small>{% endif %}
+                </td>
+                <td>{{ unit.ritase }}</td>
+                {% for durasi in unit.durasi_tampil %}<td>{{ durasi }}</td>{% endfor %}
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if halaman.paginator.num_pages > 1 %}
+        <nav class="operation-pagination" aria-label="Halaman tabel armada">
+          {% if url_sebelum %}<a class="button" href="{{ url_sebelum }}#aktivitas-armada">Sebelumnya</a>{% endif %}
+          <span>Halaman {{ halaman.number }} dari {{ halaman.paginator.num_pages }}</span>
+          {% if url_berikut %}<a class="button" href="{{ url_berikut }}#aktivitas-armada">Berikutnya</a>{% endif %}
+        </nav>
+      {% endif %}
+    {% else %}
+      <p class="operation-empty">{% if status %}Tidak ada unit dengan status yang dipilih.{% else %}Belum ada sesi armada pada tanggal ini.{% endif %}</p>
+    {% endif %}
+    <details class="operation-method">
+      <summary>Cara menghitung durasi</summary>
+      <p>Jalan memakai ambang kecepatan 2,88 km/jam. Di bawah ambang itu, Idle berarti kontak mesin tercatat menyala, Parkir berarti kontak mesin tercatat mati, dan Diam berarti kontak tidak diketahui. Durasi diperkirakan dari interval sampel GPS selama sesi. Waktu setelah 10 menit tanpa pembaruan masuk ke kategori Terlambat.</p>
+    </details>
+  </section>
+{% endblock %}

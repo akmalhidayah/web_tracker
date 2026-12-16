@@ -738,7 +738,8 @@ def simpan_paket_telemetri(
         )
         if sesi is None:
             return None, "Sesi shift tidak ditemukan.", 404
-        if sesi.kode.startswith("gps_") and not getattr(akun, "_internal_gps_eksternal", False):
+        dari_gps_eksternal = getattr(akun, "_internal_gps_eksternal", False)
+        if sesi.kode.startswith("gps_") and not dari_gps_eksternal:
             return None, "Sesi alat GPS kendaraan dikelola otomatis oleh server.", 409
         if sesi.simulasi and not getattr(settings, "SOPIR_IZINKAN_SIMULASI", False):
             return None, "Pelacakan simulasi tidak diproses pada server operasional.", 403
@@ -767,6 +768,7 @@ def simpan_paket_telemetri(
                     arah=item.get("brg", 0.0),
                     baterai=item.get("bat"),
                     sedang_dicas=item.get("chg"),
+                    kontak_mesin=item.get("kontak_mesin") if dari_gps_eksternal else None,
                     kualitas_buruk=kualitas_titik_buruk(
                         item["acc"], item.get("spd", 0.0)
                     ),

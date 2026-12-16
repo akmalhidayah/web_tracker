@@ -302,6 +302,7 @@ class TitikGps(models.Model):
     arah = models.FloatField(default=0)
     baterai = models.PositiveSmallIntegerField(null=True, blank=True)
     sedang_dicas = models.BooleanField(null=True, blank=True)
+    kontak_mesin = models.BooleanField(null=True, blank=True)
     kualitas_buruk = models.BooleanField(default=False)
 
     class Meta:
@@ -360,6 +361,7 @@ class RitasePerjalanan(models.Model):
         constraints = [
             models.UniqueConstraint(fields=("sesi", "urutan"), name="ritase_per_sesi_unik"),
         ]
+        indexes = [models.Index(fields=("keluar_bongkar",), name="idx_ritase_keluar_bongkar")]
 
 
 class StatusTerakhirTruk(models.Model):

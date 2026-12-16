@@ -1327,7 +1327,7 @@ function DaftarArmada({ ekspeditur, semuaTruk, truk, terpilih, pilihTruk, filter
 function Monitoring({ dataAwal }) {
   const [data, aturData] = useState(dataAwal);
   const [filter, ubahFilter] = useState({ vendor: "", status: "", cari: "", cepat: "" });
-  const [nomorTerpilih, pilihTruk] = useState(null);
+  const [nomorTerpilih, pilihTruk] = useState(dataAwal.nomorDipilih ?? null);
   const [modeWallboard, setModeWallboard] = useState(false);
   const [cuaca, setCuaca] = useState(null);
   const sesiAktifSebelumnya = useRef(new Map());
