@@ -28,6 +28,7 @@ services:
     volumes:
       - staticfiles:/app/staticfiles
       - ./berkas_aplikasi:/app/berkas_aplikasi:ro
+      - ./berkas_pwa_go:/app/berkas_pwa_go:ro
     depends_on:
       db:
         condition: service_healthy

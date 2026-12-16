@@ -203,7 +203,18 @@ class AksesWebDaruratGoTests(TestCase):
         r_boot = browser_sopir.get("/go/flutter_bootstrap.js", secure=True)
         self.assertEqual(r_boot.status_code, 200)
         self.assertEqual(r_boot["Cache-Control"], "private, no-store")
+        isi_boot = b"".join(r_boot.streaming_content).decode("utf-8")
+        self.assertIn('"useLocalCanvasKit":true', isi_boot)
         r_boot.close()
+
+        r_ck_js = browser_sopir.get("/go/canvaskit/canvaskit.js", secure=True)
+        self.assertEqual(r_ck_js.status_code, 200)
+        r_ck_js.close()
+
+        r_ck_wasm = browser_sopir.get("/go/canvaskit/canvaskit.wasm", secure=True)
+        self.assertEqual(r_ck_wasm.status_code, 200)
+        self.assertEqual(r_ck_wasm["Content-Type"], "application/wasm")
+        r_ck_wasm.close()
 
         # Browser sopir juga bisa mengakses api_sopir.py dengan header browser (Origin / Referer / Sec-Fetch-Site)
         instalasi_web = str(uuid4())
